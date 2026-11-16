@@ -138,7 +138,8 @@ class RecordingManager:
             await self._start_missing(s, wanted, now)
             s.commit()
 
-        prune(self._root, self._buffer_seconds, self._max_total_bytes, now)
+        recording = {str(act.streamer_id) for act in self._active.values()}
+        prune(self._root, self._buffer_seconds, self._max_total_bytes, now, recording=recording)
         usage = buffer_usage(self._root)
         with self._sf() as s:
             value = {

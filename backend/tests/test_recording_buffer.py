@@ -119,3 +119,13 @@ def test_extract_window_is_clamped_to_what_the_buffer_has(tmp_path):
     covered = extract_window(d, T0 - timedelta(seconds=30), T0 + timedelta(seconds=4), out)
     assert covered == (T0, T0 + timedelta(seconds=4))
     assert _duration(out) == pytest.approx(4, abs=1.2)
+
+
+def test_prune_clears_inactive_streamers_completely_and_removes_empty_dirs(tmp_path):
+    live, gone = tmp_path / "live", tmp_path / "gone"
+    fake_segment(live, T0)
+    fake_segment(gone, T0)  # last segment of a streamer no longer recorded (e.g. deleted)
+    now = T0 + timedelta(minutes=10)
+    prune(tmp_path, keep_seconds=300, max_total_bytes=10**9, now=now, recording={"live"})
+    assert len(list_segments(live)) == 1  # may still be being written
+    assert not gone.exists()

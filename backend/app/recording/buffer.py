@@ -79,10 +79,13 @@ def _delete(seg: Segment) -> None:
         pass
 
 
-def prune(root: Path, keep_seconds: int, max_total_bytes: int, now: datetime) -> int:
+def prune(root: Path, keep_seconds: int, max_total_bytes: int, now: datetime,
+          recording: set[str] | None = None) -> int:
     """Delete footage older than `keep_seconds`, then the oldest footage while over `max_total_bytes`.
 
-    The newest segment of each streamer is never deleted (it may still be being written).
+    The newest segment of a streamer being recorded is never deleted (it may still be being
+    written). `recording` names the directories being recorded; None means "assume all".
+    Directories of streamers no longer recorded are emptied once their footage expires, and removed.
     Returns the number of bytes deleted.
     """
     cutoff = now - timedelta(seconds=keep_seconds)
@@ -91,8 +94,9 @@ def prune(root: Path, keep_seconds: int, max_total_bytes: int, now: datetime) ->
     total = 0
     for d in _streamer_dirs(root):
         segs = list_segments(d)
+        protect_newest = recording is None or d.name in recording
         for i, seg in enumerate(segs):
-            newest = i == len(segs) - 1
+            newest = protect_newest and i == len(segs) - 1
             if not newest and seg.end <= cutoff:
                 _delete(seg)
                 freed += seg.size
@@ -100,6 +104,11 @@ def prune(root: Path, keep_seconds: int, max_total_bytes: int, now: datetime) ->
             total += seg.size
             if not newest:
                 candidates.append(seg)
+        if not protect_newest and not any(d.iterdir()):
+            try:
+                d.rmdir()
+            except OSError:
+                pass
 
     candidates.sort(key=lambda s: s.start)
     for seg in candidates:
