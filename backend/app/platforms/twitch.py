@@ -1,0 +1,174 @@
+"""Twitch monitoring through the official Helix API.
+
+Validated against the official docs on 2026-11-16:
+- https://dev.twitch.tv/docs/authentication/getting-tokens-oauth/ (client credentials grant:
+  POST https://id.twitch.tv/oauth2/token; no refresh token, request a new one when it expires)
+- https://dev.twitch.tv/docs/api/reference/streams (GET /helix/streams: app access token works,
+  up to 100 repeated user_login / user_id params, only users who are broadcasting are returned)
+- https://dev.twitch.tv/docs/api/guide/ (token-bucket rate limit, 429 + Ratelimit-Reset epoch;
+  on 503 retry once)
+
+The bucket size is not documented as a fixed number, so it is never hard-coded here.
+"""
+
+import logging
+import re
+from datetime import datetime, timedelta, timezone
+from typing import Callable
+
+import httpx
+
+from app.platforms.base import (
+    Capabilities,
+    LiveStatus,
+    PlatformError,
+    PlatformUnavailable,
+    RateLimited,
+    StreamerRef,
+)
+
+log = logging.getLogger("clipper.twitch")
+
+TOKEN_URL = "https://id.twitch.tv/oauth2/token"
+STREAMS_URL = "https://api.twitch.tv/helix/streams"
+BATCH = 100  # documented maximum of user_login / user_id values per request
+_LOGIN = re.compile(r"^[a-z0-9_]{1,25}$")
+_USER_ID = re.compile(r"^[0-9]+$")
+_TOKEN_MARGIN = timedelta(seconds=60)
+
+
+def _utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class TwitchAdapter:
+    platform = "twitch"
+    capabilities = Capabilities(
+        monitoring=True,
+        recording=False,
+        chat=False,
+        note="Monitorização pela API oficial (Helix). Gravação e chat ainda não implementados.",
+    )
+
+    def __init__(
+        self,
+        client_id: str,
+        client_secret: str,
+        client: httpx.AsyncClient | None = None,
+        now: Callable[[], datetime] = _utcnow,
+    ):
+        self._client_id = client_id
+        self._client_secret = client_secret
+        self._client = client
+        self._now = now
+        self._token: str | None = None
+        self._token_expires: datetime | None = None
+
+    def __repr__(self) -> str:  # never show the secret
+        return f"TwitchAdapter(client_id={self._client_id!r})"
+
+    # ------------------------------------------------------------------ http
+    def _http(self) -> httpx.AsyncClient:
+        if self._client is None:
+            self._client = httpx.AsyncClient(timeout=10)
+        return self._client
+
+    async def _request(self, method: str, url: str, **kw) -> httpx.Response:
+        try:
+            return await self._http().request(method, url, **kw)
+        except httpx.HTTPError as exc:
+            raise PlatformUnavailable(f"Twitch inacessível: {type(exc).__name__}") from exc
+
+    def _rate_limited(self, resp: httpx.Response) -> RateLimited:
+        retry_after = 60.0
+        reset = resp.headers.get("Ratelimit-Reset")
+        if reset and reset.isdigit():
+            retry_after = max(1.0, int(reset) - self._now().timestamp())
+        return RateLimited(retry_after=retry_after)
+
+    # ----------------------------------------------------------------- token
+    async def _get_token(self, force: bool = False) -> str:
+        if not force and self._token and self._token_expires and self._now() < self._token_expires:
+            return self._token
+        resp = await self._request(
+            "POST",
+            TOKEN_URL,
+            data={
+                "client_id": self._client_id,
+                "client_secret": self._client_secret,
+                "grant_type": "client_credentials",
+            },
+        )
+        if resp.status_code == 429:
+            raise self._rate_limited(resp)
+        if resp.status_code >= 500:
+            raise PlatformUnavailable(f"Twitch (token) respondeu {resp.status_code}")
+        if resp.status_code != 200:
+            raise PlatformError(
+                f"Credenciais da Twitch rejeitadas ({resp.status_code}): "
+                "verifica TWITCH_CLIENT_ID e TWITCH_CLIENT_SECRET"
+            )
+        body = resp.json()
+        self._token = body["access_token"]
+        self._token_expires = self._now() + timedelta(seconds=int(body.get("expires_in", 0))) - _TOKEN_MARGIN
+        log.info("twitch app token obtained", extra={"expires_in": body.get("expires_in")})
+        return self._token
+
+    # --------------------------------------------------------------- streams
+    async def _get_streams(self, params: list[tuple[str, str]]) -> list[dict]:
+        token = await self._get_token()
+        renewed = retried_503 = False
+        while True:
+            resp = await self._request(
+                "GET",
+                STREAMS_URL,
+                params=params,
+                headers={"Authorization": f"Bearer {token}", "Client-Id": self._client_id},
+            )
+            if resp.status_code == 200:
+                return resp.json().get("data", [])
+            if resp.status_code == 401 and not renewed:
+                renewed = True
+                token = await self._get_token(force=True)
+                continue
+            if resp.status_code == 503 and not retried_503:
+                retried_503 = True
+                continue
+            if resp.status_code == 429:
+                raise self._rate_limited(resp)
+            if resp.status_code >= 500:
+                raise PlatformUnavailable(f"Twitch respondeu {resp.status_code}")
+            raise PlatformError(f"Twitch respondeu {resp.status_code}: {resp.text[:200]}")
+
+    async def fetch_status(self, refs: list[StreamerRef]) -> dict:
+        queries: list[tuple[str, str, StreamerRef]] = []
+        for ref in refs:
+            if ref.platform_user_id and _USER_ID.match(ref.platform_user_id):
+                queries.append(("user_id", ref.platform_user_id, ref))
+            elif _LOGIN.match(ref.username):
+                queries.append(("user_login", ref.username, ref))
+            else:
+                # Not a valid Twitch login: never sent, state stays unknown.
+                log.warning("invalid twitch login skipped", extra={"username": ref.username})
+
+        out: dict = {}
+        for i in range(0, len(queries), BATCH):
+            chunk = queries[i : i + BATCH]
+            data = await self._get_streams([(key, value) for key, value, _ in chunk])
+            by_id = {s.get("user_id"): s for s in data}
+            by_login = {(s.get("user_login") or "").lower(): s for s in data}
+            for key, value, ref in chunk:
+                s = by_id.get(value) if key == "user_id" else by_login.get(value)
+                out[ref.id] = self._status(s) if s else LiveStatus(is_live=False)
+        return out
+
+    @staticmethod
+    def _status(s: dict) -> LiveStatus:
+        started = s.get("started_at")
+        return LiveStatus(
+            is_live=True,
+            title=s.get("title") or None,
+            stream_id=s.get("id"),
+            started_at=datetime.fromisoformat(started.replace("Z", "+00:00")) if started else None,
+            viewers=s.get("viewer_count"),
+        )

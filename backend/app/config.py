@@ -1,6 +1,6 @@
 from functools import lru_cache
 
-from pydantic import field_validator, model_validator
+from pydantic import SecretStr, field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 DISCORD_WEBHOOK_PREFIXES = (
@@ -35,6 +35,10 @@ class Settings(BaseSettings):
     monitor_interval_seconds: int = 60
     offline_grace_ticks: int = 2
     simulation_enabled: bool = False
+
+    # Twitch (app access token via client credentials; https://dev.twitch.tv/console)
+    twitch_client_id: str | None = None
+    twitch_client_secret: SecretStr | None = None
 
     @field_validator("secret_key")
     @classmethod

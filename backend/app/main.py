@@ -22,7 +22,7 @@ def create_app(settings: Settings | None = None, *, session_factory=None, bus=No
     app.state.settings = settings
     app.state.session_factory = session_factory
     app.state.bus = bus or make_bus(settings.redis_url)
-    app.state.adapters = build_adapters(session_factory)
+    app.state.adapters = build_adapters(session_factory, settings)
     app.state.notifier = DiscordNotifier(settings.discord_webhook_url)
     app.state.authenticator = Authenticator(settings)
     app.state.login_limiter = FailureLimiter(limit=5, window=60)

@@ -16,7 +16,8 @@ Plataforma pessoal para monitorizar streamers, detetar momentos e gerar clips ve
 
 | Funcionalidade | Estado | Quando |
 |---|---|---|
-| Monitorização real de Twitch, Kick e YouTube | **Não implementada.** Streamers dessas plataformas podem ser adicionados, mas aparecem como "Sem suporte ainda" e a página de Saúde mostra a plataforma como não suportada. | Fase 3 |
+| Monitorização real da **Twitch** | **Funciona** (API oficial Helix), com `TWITCH_CLIENT_ID`/`TWITCH_CLIENT_SECRET` no `.env`. Sem credenciais, a Twitch aparece como "Sem suporte ainda". Verificado com streamers reais. | Fase 3 ✔ |
+| Monitorização real de YouTube e Kick | **Não implementada.** Aparecem como "Sem suporte ainda". | Fase 3 |
 | Gravação, *rolling buffer* | Não implementado | Fase 3 |
 | Deteção de momentos, clips, publicação (YouTube/TikTok) | Não implementado | Fases 4 a 6 |
 
@@ -59,7 +60,7 @@ Testes: `cd backend && pytest`.
 ```
 Angular ──REST + SSE──► nginx ──► FastAPI ──► PostgreSQL
                                      ▲  ▲
-                              Redis ─┘  └── worker de monitorização ──► adapters (simulado | Twitch/Kick/YouTube: não suportado) ──► Discord
+                              Redis ─┘  └── worker de monitorização ──► adapters (simulado | Twitch | Kick/YouTube: não suportado) ──► Discord
 ```
 
 - `backend/app/platforms/` — um adapter por plataforma, cada um declara o que suporta (`Capabilities`). Os reais entram na Fase 3.

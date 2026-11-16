@@ -26,7 +26,7 @@ async def main() -> None:
     session_factory = make_session_factory(make_engine(settings.database_url))
     monitor = Monitor(
         session_factory,
-        build_adapters(session_factory),
+        build_adapters(session_factory, settings),
         DiscordNotifier(settings.discord_webhook_url),
         make_bus(settings.redis_url),
         offline_grace_ticks=settings.offline_grace_ticks,
