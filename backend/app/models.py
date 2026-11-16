@@ -108,6 +108,9 @@ class Livestream(Base):
     end_notified: Mapped[bool] = mapped_column(Boolean, default=False)
 
     streamer: Mapped[Streamer] = relationship(back_populates="livestreams")
+    recording: Mapped["Recording | None"] = relationship(
+        primaryjoin="Livestream.id == foreign(Recording.livestream_id)", uselist=False, viewonly=True
+    )
 
 
 class AuditLog(Base):
@@ -129,3 +132,36 @@ class SystemConfiguration(Base):
     key: Mapped[str] = mapped_column(String(100), primary_key=True)
     value: Mapped[dict] = mapped_column(JSON)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+
+class RecordingStatus(str, enum.Enum):
+    RECORDING = "RECORDING"
+    RECONNECTING = "RECONNECTING"
+    FAILED = "FAILED"
+    STOPPED = "STOPPED"
+
+
+ACTIVE_RECORDING = (RecordingStatus.RECORDING.value, RecordingStatus.RECONNECTING.value, RecordingStatus.FAILED.value)
+
+
+class Recording(Base):
+    """One per livestream (unique): reconnects reuse the same row, so a stream is never recorded twice."""
+
+    __tablename__ = "recordings"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    livestream_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("livestreams.id", ondelete="CASCADE"), unique=True
+    )
+    streamer_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("streamers.id", ondelete="CASCADE"), index=True
+    )
+    status: Mapped[str] = mapped_column(String(16), default=RecordingStatus.RECORDING.value)
+    quality: Mapped[str] = mapped_column(String(64))
+    segment_dir: Mapped[str] = mapped_column(String(300))
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    ended_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    last_segment_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    restarts: Mapped[int] = mapped_column(Integer, default=0)
+    stop_reason: Mapped[str | None] = mapped_column(String(32))
+    error: Mapped[str | None] = mapped_column(String(500))

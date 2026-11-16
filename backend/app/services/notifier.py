@@ -10,6 +10,8 @@ log = logging.getLogger("clipper.discord")
 COLOR_LIVE = 0xE5322D
 COLOR_ENDED = 0x6B7280
 COLOR_TEST = 0x2F4BFF
+COLOR_RECORDING = 0x16A34A
+COLOR_FAILED = 0xB91C1C
 
 
 @dataclass
@@ -86,6 +88,34 @@ class DiscordNotifier:
                 "fields": [
                     {"name": "Plataforma", "value": info.platform, "inline": True},
                     {"name": "Duração", "value": dur, "inline": True},
+                ],
+            }
+        )
+
+    async def recording_started(self, *, streamer_name: str, platform: str, quality: str,
+                                dashboard_url: str) -> bool:
+        return await self._send(
+            {
+                "title": f"A gravar {streamer_name}",
+                "color": COLOR_RECORDING,
+                "fields": [
+                    {"name": "Plataforma", "value": platform, "inline": True},
+                    {"name": "Qualidade", "value": quality, "inline": True},
+                    {"name": "Dashboard", "value": dashboard_url},
+                ],
+            }
+        )
+
+    async def recording_failed(self, *, streamer_name: str, platform: str, error: str | None,
+                               dashboard_url: str) -> bool:
+        return await self._send(
+            {
+                "title": f"A gravação de {streamer_name} falhou",
+                "description": (error or "Sem imagens novas há demasiado tempo.")[:500],
+                "color": COLOR_FAILED,
+                "fields": [
+                    {"name": "Plataforma", "value": platform, "inline": True},
+                    {"name": "Dashboard", "value": dashboard_url, "inline": True},
                 ],
             }
         )

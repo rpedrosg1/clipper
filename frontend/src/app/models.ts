@@ -28,7 +28,11 @@ export interface Livestream {
   ended_at: string | null;
   ended_reason: string | null;
   duration_seconds: number;
+  recording_status: RecordingStatus | null;
+  recording_error: string | null;
 }
+
+export type RecordingStatus = 'RECORDING' | 'RECONNECTING' | 'FAILED' | 'STOPPED';
 
 export interface LiveNow {
   streamer_id: string;
@@ -38,12 +42,14 @@ export interface LiveNow {
   started_at: string;
   stream_url: string;
   viewers: number | null;
+  recording_status: RecordingStatus | null;
 }
 
 export interface Overview {
   tracked_streamers: number;
   monitored_streamers: number;
   live_streamers: number;
+  active_recordings: number;
   live_now: LiveNow[];
   server_time: string;
 }
@@ -88,6 +94,14 @@ export interface Health {
     seconds_since_tick?: number;
     interval_seconds: number;
     platforms: Record<string, PlatformHealth>;
+  };
+  recorder: {
+    running: boolean;
+    last_tick_at: string | null;
+    active: number;
+    buffer_bytes: number;
+    buffer_limit_bytes: number;
+    buffer_seconds: number;
   };
   disk: { path: string; total_bytes: number; free_bytes: number; used_percent: number };
   simulation_enabled: boolean;

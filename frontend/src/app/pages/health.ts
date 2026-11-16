@@ -54,6 +54,28 @@ const STATUS_TONE: Record<string, string> = { ok: 'ok', idle: '', error: 'bad', 
           </span>
         </dd>
 
+        <dt>Gravação</dt>
+        <dd>
+          <span class="who"><span class="tally" [class.ok]="h.recorder.running" [class.bad]="!h.recorder.running"></span>
+            {{ h.recorder.running ? 'A correr' : 'Parado' }}
+            <span class="muted">· {{ h.recorder.active }} gravações ativas · último {{ relative(h.recorder.last_tick_at) }}</span>
+          </span>
+          @if (!h.recorder.running) {
+            <div class="muted">Arranca o gravador com <code>python -m app.recorder</code> ou <code>docker compose up recorder</code>.</div>
+          }
+        </dd>
+
+        <dt>Buffer</dt>
+        <dd>
+          <div class="meter" [class.hot]="bufferPercent(h) > 85" role="img" [attr.aria-label]="bufferPercent(h) + '% do limite'">
+            <i [style.width.%]="bufferPercent(h)"></i>
+          </div>
+          <div class="muted">
+            {{ bytes(h.recorder.buffer_bytes) }} de {{ bytes(h.recorder.buffer_limit_bytes) }} ·
+            últimos {{ h.recorder.buffer_seconds / 60 }} min por streamer
+          </div>
+        </dd>
+
         <dt>Armazenamento</dt>
         <dd>
           <div class="meter" [class.hot]="h.disk.used_percent > 85" role="img" [attr.aria-label]="h.disk.used_percent + '% usado'">
@@ -154,4 +176,6 @@ export class HealthPage implements OnInit {
   protected tone = (s: string) => `tally ${STATUS_TONE[s] ?? ''}`;
   protected relative = (iso: string | null) => formatRelative(iso);
   protected bytes = formatBytes;
+  protected bufferPercent = (h: Health) =>
+    h.recorder.buffer_limit_bytes ? Math.min(100, Math.round((100 * h.recorder.buffer_bytes) / h.recorder.buffer_limit_bytes)) : 0;
 }

@@ -3,7 +3,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Api } from '../api';
 import { Events } from '../events';
 import { Livestream, Streamer } from '../models';
-import { PLATFORM_LABEL, errorMessage, formatDateTime, formatDuration } from '../util';
+import { PLATFORM_LABEL, RECORDING_LABEL, errorMessage, formatDateTime, formatDuration } from '../util';
 
 const REASON: Record<string, string> = {
   offline: 'Terminou',
@@ -41,6 +41,7 @@ const REASON: Record<string, string> = {
             <th>Início</th>
             <th class="num">Duração</th>
             <th>Estado</th>
+            <th>Gravação</th>
           </tr>
         </thead>
         <tbody>
@@ -65,9 +66,19 @@ const REASON: Record<string, string> = {
                   <span class="pill">{{ reason(l.ended_reason) }}</span>
                 }
               </td>
+              <td>
+                @if (l.recording_status) {
+                  <span class="pill" [class.live]="l.recording_status === 'RECORDING'" [attr.title]="l.recording_error">{{ recLabel[l.recording_status] }}</span>
+                  @if (l.recording_error && l.recording_status !== 'STOPPED') {
+                    <div class="muted">{{ l.recording_error }}</div>
+                  }
+                } @else {
+                  <span class="muted">—</span>
+                }
+              </td>
             </tr>
           } @empty {
-            <tr><td colspan="5" class="muted">{{ loaded() ? 'Ainda não foram detetados diretos.' : 'A carregar…' }}</td></tr>
+            <tr><td colspan="6" class="muted">{{ loaded() ? 'Ainda não foram detetados diretos.' : 'A carregar…' }}</td></tr>
           }
         </tbody>
       </table>
@@ -75,6 +86,7 @@ const REASON: Record<string, string> = {
   `,
 })
 export class Livestreams implements OnInit {
+  protected recLabel = RECORDING_LABEL;
   private api = inject(Api);
   private events = inject(Events);
   private destroyRef = inject(DestroyRef);

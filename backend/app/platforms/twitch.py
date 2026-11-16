@@ -45,9 +45,9 @@ class TwitchAdapter:
     platform = "twitch"
     capabilities = Capabilities(
         monitoring=True,
-        recording=False,
+        recording=True,
         chat=False,
-        note="Monitorização pela API oficial (Helix). Gravação e chat ainda não implementados.",
+        note="Monitorização pela API oficial (Helix); gravação via Streamlink. Chat ainda não implementado.",
     )
 
     def __init__(

@@ -8,9 +8,10 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.deps import audit, get_session
-from app.models import Livestream, Streamer, SystemConfiguration, utcnow
+from app.models import ACTIVE_RECORDING, Livestream, Recording, Streamer, SystemConfiguration, utcnow
 from app.platforms.simulated import PLATFORM_KEY
 from app.security import CurrentUser
+from app.recording.manager import HEARTBEAT_KEY as RECORDER_HEARTBEAT_KEY
 from app.services.monitor import HEARTBEAT_KEY
 from app.services.sse import sse_stream
 
@@ -39,6 +40,7 @@ def overview(session: Session = Depends(get_session)):
             "started_at": live.started_at.isoformat(),
             "stream_url": st.stream_url,
             "viewers": live.peak_viewers,
+            "recording_status": live.recording.status if live.recording else None,
         }
         for live, st in rows
     ]
@@ -46,6 +48,9 @@ def overview(session: Session = Depends(get_session)):
         "tracked_streamers": tracked,
         "monitored_streamers": monitored,
         "live_streamers": len(live_now),
+        "active_recordings": session.scalar(
+            select(func.count()).select_from(Recording).where(Recording.status.in_(ACTIVE_RECORDING))
+        ) or 0,
         "live_now": live_now,
         "server_time": now.isoformat(),
     }
@@ -109,6 +114,15 @@ async def health(request: Request, session: Session = Depends(get_session)):
             platforms=heartbeat.value.get("platforms", {}),
         )
 
+    recorder = {"running": False, "last_tick_at": None, "active": 0, "buffer_bytes": 0,
+                "buffer_limit_bytes": int(settings.recording_max_total_gb * 1024**3),
+                "buffer_seconds": settings.recording_buffer_seconds}
+    rec_hb = session.get(SystemConfiguration, RECORDER_HEARTBEAT_KEY)
+    if rec_hb:
+        age = (datetime.now(timezone.utc) - datetime.fromisoformat(rec_hb.value["last_tick_at"])).total_seconds()
+        recorder.update(rec_hb.value)
+        recorder["running"] = age < max(30, settings.recorder_interval_seconds * 6)
+
     media = Path(settings.media_dir)
     media.mkdir(parents=True, exist_ok=True)
     usage = shutil.disk_usage(media)
@@ -122,7 +136,7 @@ async def health(request: Request, session: Session = Depends(get_session)):
     if settings.simulation_enabled:
         row = session.get(SystemConfiguration, PLATFORM_KEY)
         sim_mode = (row.value if row else {}).get("mode", "ok")
-    return {"database": database, "redis": redis, "monitor": monitor, "disk": disk,
+    return {"database": database, "redis": redis, "monitor": monitor, "recorder": recorder, "disk": disk,
             "simulation_enabled": settings.simulation_enabled, "simulation_mode": sim_mode}
 
 

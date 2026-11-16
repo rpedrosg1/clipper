@@ -156,6 +156,8 @@ def _livestream_out(live: Livestream, now: datetime) -> LivestreamOut:
         ended_at=live.ended_at,
         ended_reason=live.ended_reason,
         duration_seconds=max(0, int((end - live.started_at).total_seconds())),
+        recording_status=live.recording.status if live.recording else None,
+        recording_error=live.recording.error if live.recording else None,
     )
 
 

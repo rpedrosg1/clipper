@@ -184,3 +184,55 @@ def test_simulated_platform_is_refused_when_simulation_is_disabled(settings, ses
         c.post("/api/auth/login", json={"username": "admin", "password": PASSWORD})
         r = c.post("/api/streamers", json={"platform": "simulated", "username": "x"})
         assert r.status_code == 422
+
+
+# --- recording in the API ---------------------------------------------------
+
+
+def _live_with_recording(client, session_factory, status="RECORDING", error=None):
+    from datetime import datetime, timezone
+
+    from app.models import Livestream, Recording
+
+    sid = make(client, platform="simulated", username="rec1").json()["id"]
+    import uuid as _uuid
+
+    with session_factory() as s:
+        lv = Livestream(streamer_id=_uuid.UUID(sid), started_at=datetime.now(timezone.utc))
+        s.add(lv)
+        s.flush()
+        s.add(Recording(livestream_id=lv.id, streamer_id=lv.streamer_id, status=status, quality="best",
+                        segment_dir="/tmp/x", started_at=datetime.now(timezone.utc), restarts=0, error=error))
+        s.commit()
+        return sid, str(lv.id)
+
+
+def test_overview_counts_active_recordings_and_shows_status(client, session_factory):
+    _live_with_recording(client, session_factory)
+    o = client.get("/api/overview").json()
+    assert o["active_recordings"] == 1
+    assert o["live_now"][0]["recording_status"] == "RECORDING"
+
+
+def test_livestreams_include_recording_status_and_error(client, session_factory):
+    _live_with_recording(client, session_factory, status="FAILED", error="No playable streams found")
+    ls = client.get("/api/livestreams").json()
+    assert ls[0]["recording_status"] == "FAILED"
+    assert ls[0]["recording_error"] == "No playable streams found"
+
+
+def test_health_reports_recorder(client, session_factory):
+    from datetime import datetime, timezone
+
+    from app.models import SystemConfiguration
+    from app.recording.manager import HEARTBEAT_KEY
+
+    assert client.get("/api/system/health").json()["recorder"]["running"] is False
+    with session_factory() as s:
+        s.add(SystemConfiguration(key=HEARTBEAT_KEY, value={
+            "last_tick_at": datetime.now(timezone.utc).isoformat(), "active": 2,
+            "buffer_bytes": 123, "buffer_limit_bytes": 1000, "buffer_seconds": 300}))
+        s.commit()
+    r = client.get("/api/system/health").json()["recorder"]
+    assert r["running"] is True
+    assert r["active"] == 2 and r["buffer_bytes"] == 123 and r["buffer_limit_bytes"] == 1000

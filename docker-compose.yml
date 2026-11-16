@@ -52,6 +52,13 @@ services:
     depends_on:
       api: { condition: service_healthy }   # the api applies the migrations first
 
+  recorder:
+    <<: *backend
+    command: python -m app.recorder
+    stop_grace_period: 30s                 # lets ffmpeg close the last segment cleanly
+    depends_on:
+      api: { condition: service_healthy }
+
   web:
     build: ./frontend
     ports:

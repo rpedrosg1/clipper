@@ -22,7 +22,8 @@ class SimulatedAdapter:
 
     platform = "simulated"
     capabilities = Capabilities(
-        monitoring=True, recording=False, chat=False, note="Eventos simulados para desenvolvimento"
+        monitoring=True, recording=True, chat=False,
+        note="Eventos simulados para desenvolvimento; a gravação usa um padrão de teste gerado pelo ffmpeg"
     )
 
     def __init__(self, session_factory):

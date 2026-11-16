@@ -1,14 +1,15 @@
 # Clipper
 
 Plataforma pessoal para monitorizar streamers, detetar momentos e gerar clips verticais.
-**Estado atual: Fase 2 (MVP de monitorização).** Ainda não grava, não deteta momentos nem publica.
+**Estado atual: Fase 3 (monitorização real + gravação).** Monitoriza a Twitch e grava um *rolling buffer*; ainda não deteta momentos nem publica.
 
 ## O que já funciona
 
 - Dashboard Angular com login, visão geral ("em direto" com cronómetros), streamers, histórico de diretos, integrações e saúde do sistema.
 - API FastAPI + PostgreSQL (SQLite só para desenvolvimento rápido e testes), migrações Alembic.
 - Worker de monitorização separado da API: deteta início e fim de direto, aplica *grace period* contra falhas curtas, evita notificações duplicadas, respeita *rate limits* com *backoff* e nunca trata uma falha da plataforma como "offline".
-- Notificações no Discord (webhook) de início e fim de direto.
+- Notificações no Discord (webhook) de início e fim de direto, gravação iniciada e gravação falhada.
+- Gravador separado (`python -m app.recorder`): grava os diretos de streamers com permissão `GRANTED` e gravação ligada, guarda os últimos 5 minutos por streamer em segmentos de 10 s (limite total de 20 GB), religa-se sozinho e extrai janelas de vídeo do buffer (base dos clips da Fase 5).
 - Eventos em tempo real (SSE) entre worker e dashboard via Redis.
 - Permissões por streamer: só é possível ligar a gravação se a permissão estiver `GRANTED`; negar a permissão desliga a gravação. Tudo fica no registo de auditoria.
 
@@ -18,7 +19,7 @@ Plataforma pessoal para monitorizar streamers, detetar momentos e gerar clips ve
 |---|---|---|
 | Monitorização real da **Twitch** | **Funciona** (API oficial Helix), com `TWITCH_CLIENT_ID`/`TWITCH_CLIENT_SECRET` no `.env`. Sem credenciais, a Twitch aparece como "Sem suporte ainda". Verificado com streamers reais. | Fase 3 ✔ |
 | Monitorização real de YouTube e Kick | **Não implementada.** Aparecem como "Sem suporte ainda". | Fase 3 |
-| Gravação, *rolling buffer* | Não implementado | Fase 3 |
+| Gravação, *rolling buffer* | **Implementado.** Verificado ponta a ponta com a plataforma simulada (Docker). Na Twitch: o Streamlink acede aos streams a partir do Docker, mas **a gravação de um direto real ainda não foi testada** (falta um streamer que o autorize). | Fase 3 |
 | Deteção de momentos, clips, publicação (YouTube/TikTok) | Não implementado | Fases 4 a 6 |
 
 Para ver o fluxo completo hoje existe a plataforma **Simulada** (`SIMULATION_ENABLED=true`, só para desenvolvimento): cria um streamer simulado e usa o botão "Pôr em direto".
@@ -45,7 +46,8 @@ export SECRET_KEY=$(python3 -c "import secrets; print(secrets.token_urlsafe(48))
 export ADMIN_PASSWORD=escolhe-uma-palavra-passe SIMULATION_ENABLED=true
 alembic upgrade head
 uvicorn --factory app.main:create_app --port 8000      # API
-python -m app.worker                                    # worker (outro terminal)
+python -m app.worker                                    # monitor (outro terminal)
+python -m app.recorder                                  # gravador (outro terminal; precisa de ffmpeg e streamlink)
 
 # Frontend (outro terminal)
 cd frontend && npm ci && npx ng serve                   # http://localhost:4200, com proxy para :8000
@@ -55,15 +57,18 @@ Sem `REDIS_URL`, o dashboard só recebe eventos em tempo real de ações feitas 
 
 Testes: `cd backend && pytest`.
 
-## Arquitetura (Fase 2)
+## Arquitetura (Fase 3)
 
 ```
 Angular ──REST + SSE──► nginx ──► FastAPI ──► PostgreSQL
                                      ▲  ▲
-                              Redis ─┘  └── worker de monitorização ──► adapters (simulado | Twitch | Kick/YouTube: não suportado) ──► Discord
+                              Redis ─┘  ├── worker de monitorização ──► adapters (simulado | Twitch | Kick/YouTube: não suportado) ──► Discord
+                                        └── gravador ──► streamlink | ffmpeg (segmentos) ──► media/buffer/<streamer>/  (rolling buffer)
 ```
 
-- `backend/app/platforms/` — um adapter por plataforma, cada um declara o que suporta (`Capabilities`). Os reais entram na Fase 3.
+- `backend/app/platforms/` — um adapter por plataforma, cada um declara o que suporta (`Capabilities`).
+- `backend/app/recording/` — `manager.py` (o que gravar, religações, falhas), `process.py` (fonte | ffmpeg segmentador), `buffer.py` (segmentos com a hora UTC no nome, limpeza por idade e por espaço, extração de janelas).
+- Uma gravação por direto (restrição única): uma religação reutiliza a mesma linha, por isso um direto nunca é gravado duas vezes. Sem imagens novas durante 60 s, o processo é reiniciado; durante 5 min, a gravação passa a `FAILED` e é notificada uma vez.
 - `backend/app/services/monitor.py` — lógica de transições; o estado fica na base de dados antes de qualquer notificação, e as notificações falhadas são repetidas até serem confirmadas (flags `start_notified`/`end_notified`).
 - Um índice único parcial garante no máximo um direto aberto por streamer.
 

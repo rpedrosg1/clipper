@@ -67,6 +67,8 @@ class LivestreamOut(BaseModel):
     ended_at: datetime | None
     ended_reason: str | None
     duration_seconds: int
+    recording_status: str | None = None
+    recording_error: str | None = None
 
 
 class SimLive(BaseModel):

@@ -36,6 +36,17 @@ class Settings(BaseSettings):
     offline_grace_ticks: int = 2
     simulation_enabled: bool = False
 
+    # Recording (rolling buffer; python -m app.recorder)
+    recording_buffer_seconds: int = 300          # footage kept per streamer
+    recording_max_total_gb: float = 20.0         # hard cap for the whole buffer
+    recording_segment_seconds: int = 10
+    recording_quality: str = "best"              # Streamlink stream name(s), e.g. "720p60,720p,best"
+    recorder_interval_seconds: int = 5
+    recording_stall_seconds: int = 60            # no new footage for this long -> restart the process
+    recording_fail_after_seconds: int = 300      # no new footage for this long -> FAILED (notified)
+    streamlink_path: str = "streamlink"
+    ffmpeg_path: str = "ffmpeg"
+
     # Twitch (app access token via client credentials; https://dev.twitch.tv/console)
     twitch_client_id: str | None = None
     twitch_client_secret: SecretStr | None = None

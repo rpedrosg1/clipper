@@ -9,7 +9,7 @@ O utilizador escreve em português (PT-PT): responder em português.
 - Fase 1 (pesquisa) e Fase 2 (MVP de monitorização) concluídas e verificadas (Docker, CI, Discord real). **Atual: Fase 3** (monitorização real + gravação).
 - Fases seguintes: 4 deteção/scoring, 5 clips FFmpeg + dashboard de clips, 6 publicação, 7 hardening (cifrar credenciais, backups, HTTPS, deploy).
 - Fase 3, ordem das plataformas (decisão do utilizador, 2026-11-16): Twitch → YouTube → Kick.
-- Twitch: monitorização real feita e verificada (2026-11-16) em `app/platforms/twitch.py`; credenciais no `.env`. Próximo: gravação (rolling buffer), depois YouTube, depois Kick.
+- Twitch: monitorização real feita e verificada (2026-11-16) em `app/platforms/twitch.py`; credenciais no `.env`. Gravação/rolling buffer feita (2026-11-16, `app/recording/`, worker `python -m app.recorder`), verificada com a simulada; gravação Twitch real por testar (sem streamer autorizado). Próximo: YouTube, depois Kick.
 - Ainda não há streamer com permissão de gravação: testes de gravação real ficam à espera; desenvolver gravação com testes/mocks e simulação.
 - Rolling buffer aprovado: 5 min por streamer, limite total 20 GB (configurável).
 - Twitch (docs oficiais lidas 2026-11-16): client credentials em `POST https://id.twitch.tv/oauth2/token` (sem refresh token; pedir novo ao expirar); `GET https://api.twitch.tv/helix/streams` com app token, até 100 `user_login` repetidos (não separados por vírgula), offline = ausente de `data`; rate limit por token bucket com headers `Ratelimit-*` (tamanho do bucket não documentado: ler dos headers).
@@ -38,4 +38,5 @@ Ver `README.md` para arrancar. Resumo:
 
 ## Ambiente
 - `.env` local já existe (gerado, fora do Git). Docker Compose a funcionar; `ffmpeg`, `streamlink`, `redis` instalados via brew.
+- Precisão temporal: o nome do segmento é a hora UTC de criação (ffmpeg `-strftime 1`, TZ=UTC); o stream chega com latência HLS (segundos) face ao direto: calibrar na Fase 4.
 - O bash da máquina é 3.2: usar scripts simples ou Python para testes de fumo.

@@ -4,7 +4,7 @@ import { RouterLink } from '@angular/router';
 import { Api } from '../api';
 import { Events } from '../events';
 import { AuditEntry, Overview as OverviewData } from '../models';
-import { PLATFORM_LABEL, errorMessage, formatDuration, formatRelative } from '../util';
+import { PLATFORM_LABEL, RECORDING_LABEL, errorMessage, formatDuration, formatRelative } from '../util';
 
 const FIELD_LABEL: Record<string, string> = {
   monitoring_enabled: 'monitorização',
@@ -32,7 +32,12 @@ const FIELD_LABEL: Record<string, string> = {
           <span class="tally on" aria-hidden="true"></span>
           <a class="board-name" [href]="s.stream_url" target="_blank" rel="noopener noreferrer">{{ s.username }}</a>
           <span class="board-time" [attr.aria-label]="'Em direto há ' + elapsed(s.started_at)">{{ elapsed(s.started_at) }}</span>
-          <span class="board-title">{{ platform(s.platform) }}{{ s.title ? ' · ' + s.title : '' }}</span>
+          <span class="board-title">
+            @if (s.recording_status) {
+              <span class="pill" [class.live]="s.recording_status === 'RECORDING'">{{ recLabel[s.recording_status] }}</span>
+            }
+            {{ platform(s.platform) }}{{ s.title ? ' · ' + s.title : '' }}
+          </span>
         </div>
       } @empty {
         <div class="board-empty">
@@ -54,6 +59,7 @@ const FIELD_LABEL: Record<string, string> = {
         <li><b>{{ d.tracked_streamers }}</b> streamers</li>
         <li><b>{{ d.monitored_streamers }}</b> monitorizados</li>
         <li><b>{{ d.live_streamers }}</b> em direto</li>
+        <li><b>{{ d.active_recordings }}</b> a gravar</li>
       </ul>
     }
 
@@ -78,6 +84,7 @@ export class Overview implements OnInit {
   protected data = signal<OverviewData | null>(null);
   protected activity = signal<AuditEntry[]>([]);
   protected error = signal<string | null>(null);
+  protected recLabel = RECORDING_LABEL;
   protected loaded = signal(false);
 
   private now = signal(Date.now());

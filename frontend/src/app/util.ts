@@ -57,3 +57,10 @@ export function errorMessage(err: unknown): string {
   }
   return 'Ocorreu um erro inesperado.';
 }
+
+export const RECORDING_LABEL: Record<string, string> = {
+  RECORDING: 'A gravar',
+  RECONNECTING: 'A religar',
+  FAILED: 'Gravação falhou',
+  STOPPED: 'Gravado',
+};

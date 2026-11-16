@@ -9,3 +9,4 @@ argon2-cffi==25.1.0
 PyJWT==2.15.0
 httpx==0.28.1
 redis==8.1.0
+streamlink==8.6.3
