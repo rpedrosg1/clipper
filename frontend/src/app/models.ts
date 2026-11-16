@@ -1,0 +1,99 @@
+export type Platform = 'twitch' | 'youtube' | 'kick' | 'simulated';
+export type Permission = 'UNKNOWN' | 'GRANTED' | 'DENIED';
+
+export interface Streamer {
+  id: string;
+  platform: Platform;
+  username: string;
+  display_name: string | null;
+  platform_user_id: string | null;
+  stream_url: string;
+  monitoring_enabled: boolean;
+  recording_enabled: boolean;
+  permission_status: Permission;
+  is_live: boolean;
+  last_live_at: string | null;
+  created_at: string;
+  monitoring_supported: boolean;
+}
+
+export interface Livestream {
+  id: string;
+  streamer_id: string;
+  username: string;
+  platform: Platform;
+  title: string | null;
+  peak_viewers: number | null;
+  started_at: string;
+  ended_at: string | null;
+  ended_reason: string | null;
+  duration_seconds: number;
+}
+
+export interface LiveNow {
+  streamer_id: string;
+  username: string;
+  platform: Platform;
+  title: string | null;
+  started_at: string;
+  stream_url: string;
+  viewers: number | null;
+}
+
+export interface Overview {
+  tracked_streamers: number;
+  monitored_streamers: number;
+  live_streamers: number;
+  live_now: LiveNow[];
+  server_time: string;
+}
+
+export interface AuditEntry {
+  id: string;
+  at: string;
+  actor: string;
+  action: string;
+  entity_type: string | null;
+  entity_id: string | null;
+  details: Record<string, any> | null;
+}
+
+export interface PlatformCaps {
+  platform: Platform;
+  monitoring: boolean;
+  recording: boolean;
+  chat: boolean;
+  note: string | null;
+}
+
+export interface Integrations {
+  platforms: PlatformCaps[];
+  discord: { configured: boolean };
+}
+
+export interface PlatformHealth {
+  status: 'ok' | 'error' | 'rate_limited' | 'unsupported' | 'idle';
+  streamers: number;
+  last_check_at: string;
+  last_ok_at: string | null;
+  last_error: string | null;
+}
+
+export interface Health {
+  database: { ok: boolean; error?: string };
+  redis: { configured: boolean; ok: boolean | null };
+  monitor: {
+    running: boolean;
+    last_tick_at: string | null;
+    seconds_since_tick?: number;
+    interval_seconds: number;
+    platforms: Record<string, PlatformHealth>;
+  };
+  disk: { path: string; total_bytes: number; free_bytes: number; used_percent: number };
+  simulation_enabled: boolean;
+}
+
+export interface ServerEvent {
+  type: string;
+  data: any;
+}

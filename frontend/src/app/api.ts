@@ -1,0 +1,57 @@
+import { Injectable, inject } from '@angular/core';
+import { HttpClient } from '@angular/common/http';
+import { firstValueFrom } from 'rxjs';
+import {
+  AuditEntry,
+  Health,
+  Integrations,
+  Livestream,
+  Overview,
+  Permission,
+  Platform,
+  Streamer,
+} from './models';
+
+export interface StreamerPatch {
+  display_name?: string | null;
+  platform_user_id?: string | null;
+  monitoring_enabled?: boolean;
+  recording_enabled?: boolean;
+  permission_status?: Permission;
+}
+
+@Injectable({ providedIn: 'root' })
+export class Api {
+  private http = inject(HttpClient);
+
+  me = () => firstValueFrom(this.http.get<{ username: string }>('/api/auth/me'));
+  login = (username: string, password: string) =>
+    firstValueFrom(this.http.post<{ username: string }>('/api/auth/login', { username, password }));
+  logout = () => firstValueFrom(this.http.post<void>('/api/auth/logout', {}));
+
+  overview = () => firstValueFrom(this.http.get<Overview>('/api/overview'));
+  audit = (limit = 12) => firstValueFrom(this.http.get<AuditEntry[]>(`/api/audit?limit=${limit}`));
+
+  streamers = () => firstValueFrom(this.http.get<Streamer[]>('/api/streamers'));
+  createStreamer = (platform: Platform, username: string) =>
+    firstValueFrom(this.http.post<Streamer>('/api/streamers', { platform, username }));
+  updateStreamer = (id: string, patch: StreamerPatch) =>
+    firstValueFrom(this.http.patch<Streamer>(`/api/streamers/${id}`, patch));
+  deleteStreamer = (id: string) => firstValueFrom(this.http.delete<void>(`/api/streamers/${id}`));
+
+  livestreams = (opts: { active?: boolean; streamerId?: string } = {}) => {
+    const q = new URLSearchParams({ limit: '100' });
+    if (opts.active !== undefined) q.set('active', String(opts.active));
+    if (opts.streamerId) q.set('streamer_id', opts.streamerId);
+    return firstValueFrom(this.http.get<Livestream[]>(`/api/livestreams?${q}`));
+  };
+
+  integrations = () => firstValueFrom(this.http.get<Integrations>('/api/system/integrations'));
+  discordTest = () => firstValueFrom(this.http.post<{ ok: boolean }>('/api/system/discord/test', {}));
+  health = () => firstValueFrom(this.http.get<Health>('/api/system/health'));
+
+  simulateLive = (id: string, live: boolean, title?: string) =>
+    firstValueFrom(this.http.post(`/api/simulation/${id}/live`, { live, title }));
+  simulatePlatformMode = (mode: 'ok' | 'error' | 'rate_limited') =>
+    firstValueFrom(this.http.post('/api/simulation/platform-mode', { mode }));
+}

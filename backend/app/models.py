@@ -1,0 +1,131 @@
+import enum
+import uuid
+from datetime import datetime, timezone
+
+from sqlalchemy import (
+    JSON,
+    Boolean,
+    DateTime,
+    ForeignKey,
+    Index,
+    Integer,
+    String,
+    UniqueConstraint,
+    Uuid,
+    text,
+)
+from sqlalchemy.orm import Mapped, mapped_column, relationship
+from sqlalchemy.types import TypeDecorator
+
+from app.db import Base
+
+
+class Platform(str, enum.Enum):
+    TWITCH = "twitch"
+    YOUTUBE = "youtube"
+    KICK = "kick"
+    SIMULATED = "simulated"
+
+
+class PermissionStatus(str, enum.Enum):
+    UNKNOWN = "UNKNOWN"
+    GRANTED = "GRANTED"
+    DENIED = "DENIED"
+
+
+class UTCDateTime(TypeDecorator):
+    """Always timezone-aware UTC, also on SQLite (which drops tzinfo)."""
+
+    impl = DateTime(timezone=True)
+    cache_ok = True
+
+    def process_bind_param(self, value, dialect):
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            raise ValueError("naive datetime is not allowed")
+        return value.astimezone(timezone.utc)
+
+    def process_result_value(self, value, dialect):
+        if value is None:
+            return None
+        if value.tzinfo is None:
+            return value.replace(tzinfo=timezone.utc)
+        return value.astimezone(timezone.utc)
+
+
+def utcnow() -> datetime:
+    return datetime.now(timezone.utc)
+
+
+class Streamer(Base):
+    __tablename__ = "streamers"
+    __table_args__ = (UniqueConstraint("platform", "username", name="uq_streamer_platform_username"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    platform: Mapped[str] = mapped_column(String(16))
+    username: Mapped[str] = mapped_column(String(64))  # stored lower-case
+    display_name: Mapped[str | None] = mapped_column(String(100))
+    platform_user_id: Mapped[str | None] = mapped_column(String(64))
+    stream_url: Mapped[str] = mapped_column(String(300))
+    monitoring_enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    recording_enabled: Mapped[bool] = mapped_column(Boolean, default=False)
+    permission_status: Mapped[str] = mapped_column(String(16), default=PermissionStatus.UNKNOWN.value)
+    is_live: Mapped[bool] = mapped_column(Boolean, default=False)
+    last_live_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+    livestreams: Mapped[list["Livestream"]] = relationship(
+        back_populates="streamer", cascade="all, delete-orphan", passive_deletes=True
+    )
+
+
+class Livestream(Base):
+    __tablename__ = "livestreams"
+    __table_args__ = (
+        # at most one open livestream per streamer: protects against duplicates
+        Index(
+            "uq_open_livestream",
+            "streamer_id",
+            unique=True,
+            sqlite_where=text("ended_at IS NULL"),
+            postgresql_where=text("ended_at IS NULL"),
+        ),
+        Index("ix_livestreams_started_at", "started_at"),
+    )
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    streamer_id: Mapped[uuid.UUID] = mapped_column(
+        Uuid, ForeignKey("streamers.id", ondelete="CASCADE"), index=True
+    )
+    platform_stream_id: Mapped[str | None] = mapped_column(String(64))
+    title: Mapped[str | None] = mapped_column(String(300))
+    peak_viewers: Mapped[int | None] = mapped_column(Integer)
+    started_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    ended_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    ended_reason: Mapped[str | None] = mapped_column(String(32))
+    start_notified: Mapped[bool] = mapped_column(Boolean, default=False)
+    end_notified: Mapped[bool] = mapped_column(Boolean, default=False)
+
+    streamer: Mapped[Streamer] = relationship(back_populates="livestreams")
+
+
+class AuditLog(Base):
+    __tablename__ = "audit_logs"
+    __table_args__ = (Index("ix_audit_logs_at", "at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    actor: Mapped[str] = mapped_column(String(64))
+    action: Mapped[str] = mapped_column(String(64))
+    entity_type: Mapped[str | None] = mapped_column(String(32))
+    entity_id: Mapped[str | None] = mapped_column(String(64))
+    details: Mapped[dict | None] = mapped_column(JSON)
+
+
+class SystemConfiguration(Base):
+    __tablename__ = "system_configuration"
+
+    key: Mapped[str] = mapped_column(String(100), primary_key=True)
+    value: Mapped[dict] = mapped_column(JSON)
+    updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)

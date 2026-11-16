@@ -1,0 +1,139 @@
+import { Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { Api } from '../api';
+import { Events } from '../events';
+import { Health } from '../models';
+import { PLATFORM_LABEL, errorMessage, formatBytes, formatRelative } from '../util';
+
+const STATUS_LABEL: Record<string, string> = {
+  ok: 'A funcionar',
+  idle: 'Sem streamers',
+  error: 'Com erros',
+  rate_limited: 'Limite de pedidos atingido',
+  unsupported: 'Ainda não suportada',
+};
+const STATUS_TONE: Record<string, string> = { ok: 'ok', idle: '', error: 'bad', rate_limited: 'warn', unsupported: 'warn' };
+
+@Component({
+  selector: 'app-health',
+  template: `
+    <h1>Saúde do sistema</h1>
+    <p class="sub">Se o monitor parar, deixas de saber quando alguém entra em direto. Esta página mostra-o.</p>
+
+    @if (error()) {
+      <div class="banner" role="alert">{{ error() }}</div>
+    }
+
+    @if (h(); as h) {
+      @if (!h.monitor.running) {
+        <div class="banner" role="alert">
+          O monitor não está a correr{{ h.monitor.last_tick_at ? ' (último ciclo ' + relative(h.monitor.last_tick_at) + ')' : '' }}.
+          Arranca o worker com <code>python -m app.worker</code> ou <code>docker compose up worker</code>.
+        </div>
+      }
+
+      <dl class="kv">
+        <dt>Base de dados</dt>
+        <dd><span class="who"><span class="tally" [class.ok]="h.database.ok" [class.bad]="!h.database.ok"></span>{{ h.database.ok ? 'Ligada' : 'Sem ligação' }}</span></dd>
+
+        <dt>Redis</dt>
+        <dd>
+          @if (h.redis.configured) {
+            <span class="who"><span class="tally" [class.ok]="h.redis.ok" [class.bad]="!h.redis.ok"></span>{{ h.redis.ok ? 'Ligado' : 'Sem ligação' }}</span>
+          } @else {
+            <span class="muted">Não configurado (eventos em tempo real só funcionam dentro do mesmo processo)</span>
+          }
+        </dd>
+
+        <dt>Monitor</dt>
+        <dd>
+          <span class="who"><span class="tally" [class.ok]="h.monitor.running" [class.bad]="!h.monitor.running"></span>
+            {{ h.monitor.running ? 'A correr' : 'Parado' }}
+            <span class="muted">· ciclo de {{ h.monitor.interval_seconds }}s · último {{ relative(h.monitor.last_tick_at) }}</span>
+          </span>
+        </dd>
+
+        <dt>Armazenamento</dt>
+        <dd>
+          <div class="meter" [class.hot]="h.disk.used_percent > 85" role="img" [attr.aria-label]="h.disk.used_percent + '% usado'">
+            <i [style.width.%]="h.disk.used_percent"></i>
+          </div>
+          <div class="muted">{{ bytes(h.disk.free_bytes) }} livres de {{ bytes(h.disk.total_bytes) }} ({{ h.disk.used_percent }}% usado)</div>
+        </dd>
+      </dl>
+
+      <h2>Plataformas</h2>
+      <div class="scroll">
+        <table>
+          <thead><tr><th>Plataforma</th><th>Estado</th><th>Streamers</th><th>Último sucesso</th><th>Detalhe</th></tr></thead>
+          <tbody>
+            @for (p of platforms(h); track p.name) {
+              <tr>
+                <td class="name">{{ label(p.name) }}</td>
+                <td><span class="who"><span class="tally" [class]="tone(p.status)"></span>{{ statusLabel(p.status) }}</span></td>
+                <td>{{ p.streamers }}</td>
+                <td class="muted">{{ p.last_ok_at ? relative(p.last_ok_at) : '—' }}</td>
+                <td class="muted">{{ p.last_error || '—' }}</td>
+              </tr>
+            }
+          </tbody>
+        </table>
+      </div>
+
+      @if (h.simulation_enabled) {
+        <h2>Simulação</h2>
+        <p class="muted">Útil para ver como o monitor reage a falhas da plataforma simulada.</p>
+        <div class="actions" style="justify-content:flex-start">
+          <button class="btn small" type="button" (click)="mode('ok')">Normal</button>
+          <button class="btn small" type="button" (click)="mode('error')">Simular falha</button>
+          <button class="btn small" type="button" (click)="mode('rate_limited')">Simular limite de pedidos</button>
+        </div>
+      }
+    }
+  `,
+})
+export class HealthPage implements OnInit {
+  private api = inject(Api);
+  private events = inject(Events);
+  private destroyRef = inject(DestroyRef);
+  protected h = signal<Health | null>(null);
+  protected error = signal<string | null>(null);
+
+  constructor() {
+    this.events.stream.pipe(takeUntilDestroyed()).subscribe((e) => {
+      if (e.type === 'monitor.tick') void this.load();
+    });
+    const timer = setInterval(() => void this.load(), 15000);
+    this.destroyRef.onDestroy(() => clearInterval(timer));
+  }
+
+  ngOnInit(): void {
+    void this.load();
+  }
+
+  async load(): Promise<void> {
+    try {
+      this.h.set(await this.api.health());
+      this.error.set(null);
+    } catch (e) {
+      this.error.set(errorMessage(e));
+    }
+  }
+
+  async mode(m: 'ok' | 'error' | 'rate_limited'): Promise<void> {
+    try {
+      await this.api.simulatePlatformMode(m);
+    } catch (e) {
+      this.error.set(errorMessage(e));
+    }
+  }
+
+  protected platforms(h: Health) {
+    return Object.entries(h.monitor.platforms).map(([name, p]) => ({ name, ...p }));
+  }
+  protected label = (p: string) => PLATFORM_LABEL[p as keyof typeof PLATFORM_LABEL] ?? p;
+  protected statusLabel = (s: string) => STATUS_LABEL[s] ?? s;
+  protected tone = (s: string) => `tally ${STATUS_TONE[s] ?? ''}`;
+  protected relative = (iso: string | null) => formatRelative(iso);
+  protected bytes = formatBytes;
+}

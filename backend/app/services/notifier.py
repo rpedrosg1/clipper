@@ -1,0 +1,101 @@
+import asyncio
+import logging
+from dataclasses import dataclass
+from datetime import datetime
+
+import httpx
+
+log = logging.getLogger("clipper.discord")
+
+COLOR_LIVE = 0xE5322D
+COLOR_ENDED = 0x6B7280
+COLOR_TEST = 0x2F4BFF
+
+
+@dataclass
+class NotificationInfo:
+    streamer_name: str
+    platform: str
+    title: str | None
+    stream_url: str
+    dashboard_url: str
+    started_at: datetime
+    duration_seconds: int | None = None
+
+
+def _fmt_duration(seconds: int) -> str:
+    h, rem = divmod(seconds, 3600)
+    m, s = divmod(rem, 60)
+    return f"{h}h {m:02d}min" if h else f"{m}min {s:02d}s"
+
+
+class DiscordNotifier:
+    def __init__(self, webhook_url: str | None, client: httpx.AsyncClient | None = None):
+        self._url = webhook_url
+        self._client = client or httpx.AsyncClient(timeout=10)
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self._url)
+
+    async def _send(self, embed: dict) -> bool:
+        if not self._url:
+            return False
+        payload = {"embeds": [embed], "allowed_mentions": {"parse": []}}
+        try:
+            for attempt in range(2):
+                r = await self._client.post(self._url, json=payload)
+                if r.status_code == 429 and attempt == 0:
+                    try:
+                        wait = float(r.json().get("retry_after", 1))
+                    except Exception:
+                        wait = 1
+                    await asyncio.sleep(min(wait, 10))
+                    continue
+                if r.status_code < 300:
+                    return True
+                # never log the URL: it contains the webhook secret
+                log.warning("discord rejected message", extra={"status": r.status_code})
+                return False
+        except httpx.HTTPError as exc:
+            log.warning("discord request failed", extra={"error": type(exc).__name__})
+        return False
+
+    async def stream_started(self, info: NotificationInfo) -> bool:
+        return await self._send(
+            {
+                "title": f"{info.streamer_name} está em direto",
+                "url": info.stream_url,
+                "description": (info.title or "")[:300],
+                "color": COLOR_LIVE,
+                "fields": [
+                    {"name": "Plataforma", "value": info.platform, "inline": True},
+                    {"name": "Dashboard", "value": info.dashboard_url, "inline": True},
+                ],
+                "timestamp": info.started_at.isoformat(),
+            }
+        )
+
+    async def stream_ended(self, info: NotificationInfo) -> bool:
+        dur = _fmt_duration(info.duration_seconds) if info.duration_seconds is not None else "—"
+        return await self._send(
+            {
+                "title": f"{info.streamer_name} terminou o direto",
+                "url": info.stream_url,
+                "color": COLOR_ENDED,
+                "fields": [
+                    {"name": "Plataforma", "value": info.platform, "inline": True},
+                    {"name": "Duração", "value": dur, "inline": True},
+                ],
+            }
+        )
+
+    async def test(self, dashboard_url: str) -> bool:
+        return await self._send(
+            {
+                "title": "Ligação ao Discord a funcionar",
+                "description": "Mensagem de teste enviada pelo Clipper.",
+                "color": COLOR_TEST,
+                "fields": [{"name": "Dashboard", "value": dashboard_url}],
+            }
+        )

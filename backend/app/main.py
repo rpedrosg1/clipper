@@ -1,0 +1,46 @@
+from fastapi import Depends, FastAPI
+from fastapi.middleware.cors import CORSMiddleware
+
+from app.config import Settings, get_settings
+from app.db import make_engine, make_session_factory
+from app.logging_setup import setup_logging
+from app.platforms.registry import build_adapters
+from app.routers import auth, streamers, system
+from app.security import Authenticator, FailureLimiter, csrf_guard
+from app.services.events import make_bus
+from app.services.notifier import DiscordNotifier
+
+
+def create_app(settings: Settings | None = None, *, session_factory=None, bus=None) -> FastAPI:
+    settings = settings or get_settings()
+    setup_logging(settings.log_level)
+
+    if session_factory is None:
+        session_factory = make_session_factory(make_engine(settings.database_url))
+
+    app = FastAPI(title="Clipper", docs_url=None, redoc_url=None, dependencies=[Depends(csrf_guard)])
+    app.state.settings = settings
+    app.state.session_factory = session_factory
+    app.state.bus = bus or make_bus(settings.redis_url)
+    app.state.adapters = build_adapters(session_factory)
+    app.state.notifier = DiscordNotifier(settings.discord_webhook_url)
+    app.state.authenticator = Authenticator(settings)
+    app.state.login_limiter = FailureLimiter(limit=5, window=60)
+
+    if settings.cors_origins:
+        app.add_middleware(
+            CORSMiddleware,
+            allow_origins=settings.cors_origins,
+            allow_credentials=True,
+            allow_methods=["GET", "POST", "PATCH", "DELETE"],
+            allow_headers=["Content-Type"],
+        )
+
+    @app.get("/api/health", tags=["system"])
+    def liveness():
+        return {"status": "ok"}
+
+    app.include_router(auth.router)
+    app.include_router(streamers.router)
+    app.include_router(system.router)
+    return app

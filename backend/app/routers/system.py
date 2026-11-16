@@ -1,0 +1,130 @@
+import shutil
+from datetime import datetime, timezone
+from pathlib import Path
+
+from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import StreamingResponse
+from sqlalchemy import func, select, text
+from sqlalchemy.orm import Session
+
+from app.deps import audit, get_session
+from app.models import Livestream, Streamer, SystemConfiguration, utcnow
+from app.security import CurrentUser
+from app.services.monitor import HEARTBEAT_KEY
+from app.services.sse import sse_stream
+
+router = APIRouter(prefix="/api", tags=["system"], dependencies=[CurrentUser])
+
+
+@router.get("/overview")
+def overview(session: Session = Depends(get_session)):
+    tracked = session.scalar(select(func.count()).select_from(Streamer)) or 0
+    monitored = session.scalar(
+        select(func.count()).select_from(Streamer).where(Streamer.monitoring_enabled.is_(True))
+    ) or 0
+    now = utcnow()
+    rows = session.execute(
+        select(Livestream, Streamer)
+        .join(Streamer, Streamer.id == Livestream.streamer_id)
+        .where(Livestream.ended_at.is_(None))
+        .order_by(Livestream.started_at)
+    ).all()
+    live_now = [
+        {
+            "streamer_id": str(st.id),
+            "username": st.display_name or st.username,
+            "platform": st.platform,
+            "title": live.title,
+            "started_at": live.started_at.isoformat(),
+            "stream_url": st.stream_url,
+            "viewers": live.peak_viewers,
+        }
+        for live, st in rows
+    ]
+    return {
+        "tracked_streamers": tracked,
+        "monitored_streamers": monitored,
+        "live_streamers": len(live_now),
+        "live_now": live_now,
+        "server_time": now.isoformat(),
+    }
+
+
+@router.get("/system/integrations")
+def integrations(request: Request):
+    adapters = request.app.state.adapters
+    return {
+        "platforms": [
+            {
+                "platform": name,
+                "monitoring": a.capabilities.monitoring,
+                "recording": a.capabilities.recording,
+                "chat": a.capabilities.chat,
+                "note": a.capabilities.note,
+            }
+            for name, a in adapters.items()
+        ],
+        "discord": {"configured": request.app.state.notifier.enabled},
+    }
+
+
+@router.post("/system/discord/test")
+async def discord_test(request: Request, session: Session = Depends(get_session), user: str = CurrentUser):
+    notifier = request.app.state.notifier
+    if not notifier.enabled:
+        raise HTTPException(409, "DISCORD_WEBHOOK_URL não está configurado")
+    ok = await notifier.test(request.app.state.settings.dashboard_url)
+    audit(session, user, "discord.test", details={"ok": ok})
+    session.commit()
+    if not ok:
+        raise HTTPException(502, "O Discord rejeitou a mensagem. Verifica o URL do webhook.")
+    return {"ok": True}
+
+
+@router.get("/system/health")
+async def health(request: Request, session: Session = Depends(get_session)):
+    settings = request.app.state.settings
+    try:
+        session.execute(text("SELECT 1"))
+        database = {"ok": True}
+    except Exception as exc:
+        database = {"ok": False, "error": type(exc).__name__}
+
+    bus = request.app.state.bus
+    redis = {"configured": hasattr(bus, "ping"), "ok": None}
+    if redis["configured"]:
+        redis["ok"] = await bus.ping()
+
+    heartbeat = session.get(SystemConfiguration, HEARTBEAT_KEY)
+    monitor = {"running": False, "last_tick_at": None, "interval_seconds": settings.monitor_interval_seconds,
+               "platforms": {}}
+    if heartbeat:
+        last = datetime.fromisoformat(heartbeat.value["last_tick_at"])
+        age = (datetime.now(timezone.utc) - last).total_seconds()
+        monitor.update(
+            running=age < settings.monitor_interval_seconds * 3,
+            last_tick_at=heartbeat.value["last_tick_at"],
+            seconds_since_tick=int(age),
+            platforms=heartbeat.value.get("platforms", {}),
+        )
+
+    media = Path(settings.media_dir)
+    media.mkdir(parents=True, exist_ok=True)
+    usage = shutil.disk_usage(media)
+    disk = {
+        "path": str(media),
+        "total_bytes": usage.total,
+        "free_bytes": usage.free,
+        "used_percent": round(100 * (usage.total - usage.free) / usage.total, 1),
+    }
+    return {"database": database, "redis": redis, "monitor": monitor, "disk": disk,
+            "simulation_enabled": settings.simulation_enabled}
+
+
+@router.get("/events")
+async def events(request: Request):
+    return StreamingResponse(
+        sse_stream(request.app.state.bus, request.is_disconnected),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
