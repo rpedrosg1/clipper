@@ -117,3 +117,27 @@ def test_migrations_match_models(tmp_path: Path):
     with engine.connect() as conn:
         diff = compare_metadata(MigrationContext.configure(conn), Base.metadata)
     assert diff == []
+
+
+def test_alembic_cli_finds_app_package_without_cwd_on_sys_path(tmp_path: Path):
+    # The `alembic` console script (used in CI and in docker-compose) does not put the
+    # current directory on sys.path; `python -I` reproduces that. env.py imports `app`.
+    import os
+    import subprocess
+    import sys
+
+    backend = Path(__file__).parent.parent
+    env = {k: v for k, v in os.environ.items() if k != "PYTHONPATH"}
+    env.update(
+        DATABASE_URL=f"sqlite:///{tmp_path / 'cli.db'}",
+        SECRET_KEY="x" * 40,
+        ADMIN_PASSWORD="pw-test-123456",
+    )
+    result = subprocess.run(
+        [sys.executable, "-I", "-m", "alembic", "upgrade", "head"],
+        cwd=backend,
+        env=env,
+        capture_output=True,
+        text=True,
+    )
+    assert result.returncode == 0, result.stderr
