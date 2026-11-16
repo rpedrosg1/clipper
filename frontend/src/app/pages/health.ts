@@ -12,6 +12,7 @@ const STATUS_LABEL: Record<string, string> = {
   rate_limited: 'Limite de pedidos atingido',
   unsupported: 'Ainda não suportada',
 };
+type SimMode = 'ok' | 'error' | 'rate_limited';
 const STATUS_TONE: Record<string, string> = { ok: 'ok', idle: '', error: 'bad', rate_limited: 'warn', unsupported: 'warn' };
 
 @Component({
@@ -83,11 +84,21 @@ const STATUS_TONE: Record<string, string> = { ok: 'ok', idle: '', error: 'bad', 
       @if (h.simulation_enabled) {
         <h2>Simulação</h2>
         <p class="muted">Útil para ver como o monitor reage a falhas da plataforma simulada.</p>
+        <p>
+          Modo ativo: <strong>{{ modeLabel[h.simulation_mode ?? 'ok'] }}</strong>
+          @if (h.simulation_mode && h.simulation_mode !== 'ok') {
+            <span class="muted"> · fica ativo até carregares em “Normal”; entretanto os streamers simulados não mudam de estado.</span>
+          }
+        </p>
         <div class="actions" style="justify-content:flex-start">
-          <button class="btn small" type="button" (click)="mode('ok')">Normal</button>
-          <button class="btn small" type="button" (click)="mode('error')">Simular falha</button>
-          <button class="btn small" type="button" (click)="mode('rate_limited')">Simular limite de pedidos</button>
+          @for (m of modes; track m) {
+            <button class="btn small" type="button" [class.primary]="(h.simulation_mode ?? 'ok') === m"
+                    [attr.aria-pressed]="(h.simulation_mode ?? 'ok') === m" (click)="mode(m)">{{ modeButton[m] }}</button>
+          }
         </div>
+        @if (notice()) {
+          <p class="muted" role="status">{{ notice() }}</p>
+        }
       }
     }
   `,
@@ -98,6 +109,10 @@ export class HealthPage implements OnInit {
   private destroyRef = inject(DestroyRef);
   protected h = signal<Health | null>(null);
   protected error = signal<string | null>(null);
+  protected notice = signal<string | null>(null);
+  protected modes: SimMode[] = ['ok', 'error', 'rate_limited'];
+  protected modeButton: Record<SimMode, string> = { ok: 'Normal', error: 'Simular falha', rate_limited: 'Simular limite de pedidos' };
+  protected modeLabel: Record<SimMode, string> = { ok: 'Normal', error: 'Falha simulada', rate_limited: 'Limite de pedidos simulado' };
 
   constructor() {
     this.events.stream.pipe(takeUntilDestroyed()).subscribe((e) => {
@@ -120,9 +135,12 @@ export class HealthPage implements OnInit {
     }
   }
 
-  async mode(m: 'ok' | 'error' | 'rate_limited'): Promise<void> {
+  async mode(m: SimMode): Promise<void> {
     try {
       await this.api.simulatePlatformMode(m);
+      const secs = this.h()?.monitor.interval_seconds ?? 60;
+      this.notice.set(`Modo “${this.modeLabel[m]}” registado. O monitor aplica-o na próxima verificação (até ${secs} s).`);
+      await this.load();
     } catch (e) {
       this.error.set(errorMessage(e));
     }

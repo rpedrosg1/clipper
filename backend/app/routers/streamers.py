@@ -181,7 +181,7 @@ def list_livestreams(
 @router.get("/streamers/{streamer_id}/livestreams", response_model=list[LivestreamOut])
 def streamer_livestreams(streamer_id: uuid.UUID, session: Session = Depends(get_session)):
     get_or_404(session, streamer_id)
-    return list_livestreams(streamer_id=streamer_id, session=session)
+    return list_livestreams(active=None, streamer_id=streamer_id, limit=50, offset=0, session=session)
 
 
 # ---------------------------------------------------------------- audit

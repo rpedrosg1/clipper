@@ -96,6 +96,13 @@ def test_denying_permission_turns_recording_off(client):
     assert r.json()["recording_enabled"] is False
 
 
+def test_streamer_livestream_history_endpoint(client):
+    sid = make(client).json()["id"]
+    r = client.get(f"/api/streamers/{sid}/livestreams")
+    assert r.status_code == 200, r.text
+    assert r.json() == []
+
+
 def test_delete_streamer(client):
     sid = make(client).json()["id"]
     assert client.delete(f"/api/streamers/{sid}").status_code == 204
@@ -154,6 +161,12 @@ def test_health_reports_database_and_monitor(client):
     h = client.get("/api/system/health").json()
     assert h["database"]["ok"] is True
     assert h["monitor"]["running"] is False  # no worker heartbeat in tests
+
+
+def test_health_reports_active_simulation_mode(client):
+    assert client.get("/api/system/health").json()["simulation_mode"] == "ok"
+    client.post("/api/simulation/platform-mode", json={"mode": "rate_limited"})
+    assert client.get("/api/system/health").json()["simulation_mode"] == "rate_limited"
 
 
 def test_simulated_platform_is_refused_when_simulation_is_disabled(settings, session_factory):

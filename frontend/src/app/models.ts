@@ -91,6 +91,7 @@ export interface Health {
   };
   disk: { path: string; total_bytes: number; free_bytes: number; used_percent: number };
   simulation_enabled: boolean;
+  simulation_mode: 'ok' | 'error' | 'rate_limited' | null;
 }
 
 export interface ServerEvent {

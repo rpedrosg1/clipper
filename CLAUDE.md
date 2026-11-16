@@ -6,9 +6,12 @@ Plataforma pessoal (1 utilizador) para monitorizar ~20 streamers (Twitch, YouTub
 O utilizador escreve em português (PT-PT): responder em português.
 
 ## Estado
-- Fase 1 (pesquisa) e Fase 2 (MVP de monitorização) concluídas. **Próxima: Fase 3** (monitorização real + gravação).
+- Fase 1 (pesquisa) e Fase 2 (MVP de monitorização) concluídas e verificadas (Docker, CI, Discord real). **Atual: Fase 3** (monitorização real + gravação).
 - Fases seguintes: 4 deteção/scoring, 5 clips FFmpeg + dashboard de clips, 6 publicação, 7 hardening (cifrar credenciais, backups, HTTPS, deploy).
-- Antes da Fase 3: perguntar se o utilizador consegue criar apps de developer na Twitch e Google, ou se se começa só pela Twitch.
+- Fase 3, ordem das plataformas (decisão do utilizador, 2026-11-16): Twitch → YouTube → Kick.
+- Ainda não há streamer com permissão de gravação: testes de gravação real ficam à espera; desenvolver gravação com testes/mocks e simulação.
+- Rolling buffer aprovado: 5 min por streamer, limite total 20 GB (configurável).
+- Twitch (docs oficiais lidas 2026-11-16): client credentials em `POST https://id.twitch.tv/oauth2/token` (sem refresh token; pedir novo ao expirar); `GET https://api.twitch.tv/helix/streams` com app token, até 100 `user_login` repetidos (não separados por vírgula), offline = ausente de `data`; rate limit por token bucket com headers `Ratelimit-*` (tamanho do bucket não documentado: ler dos headers).
 
 ## Regras duras (da especificação)
 - Nunca inventar capacidades de APIs; validar na documentação oficial antes de implementar.
@@ -32,5 +35,6 @@ Ver `README.md` para arrancar. Resumo:
 - Migrações: `alembic upgrade head`.
 - API: `uvicorn --factory app.main:create_app --port 8000`; frontend: `cd frontend && npx ng serve`.
 
-## Não verificado ainda
-Docker/compose/nginx nunca construídos; workflow GitHub Actions nunca correu; Discord real só testado com transporte simulado. Verificar no primeiro arranque.
+## Ambiente
+- `.env` local já existe (gerado, fora do Git). Docker Compose a funcionar; `ffmpeg`, `streamlink`, `redis` instalados via brew.
+- O bash da máquina é 3.2: usar scripts simples ou Python para testes de fumo.

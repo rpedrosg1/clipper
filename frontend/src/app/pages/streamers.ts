@@ -16,6 +16,9 @@ import { PLATFORM_LABEL, errorMessage, formatRelative } from '../util';
     @if (error()) {
       <div class="banner" role="alert">{{ error() }}</div>
     }
+    @if (notice()) {
+      <p class="muted" role="status">{{ notice() }}</p>
+    }
 
     <form class="add-form" (submit)="add($event, platform.value, username.value); username.value = ''">
       <label class="field">
@@ -140,6 +143,7 @@ export class Streamers implements OnInit {
 
   protected streamers = signal<Streamer[]>([]);
   protected error = signal<string | null>(null);
+  protected notice = signal<string | null>(null);
   protected loaded = signal(false);
   protected busy = signal(false);
   protected simulation = signal(false);
@@ -209,6 +213,10 @@ export class Streamers implements OnInit {
     try {
       await this.api.simulateLive(s.id, live, live ? 'Direto simulado' : undefined);
       this.error.set(null);
+      this.notice.set(
+        `${live ? 'Início' : 'Fim'} de direto simulado registado para ${s.username}. ` +
+          'O monitor deteta-o na próxima verificação (até 1 minuto, conforme MONITOR_INTERVAL_SECONDS).',
+      );
     } catch (e) {
       this.error.set(errorMessage(e));
     }

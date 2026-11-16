@@ -32,7 +32,7 @@ docker compose up --build
 
 Abre http://localhost:8080. O serviço `api` aplica as migrações ao arrancar; o `worker` espera por ele.
 
-> O `docker compose` e os Dockerfiles ainda **não foram executados** (não havia Docker no ambiente de desenvolvimento). Os componentes foram testados por fora dele: ver "Como foi verificado". O primeiro `docker compose up` pode revelar ajustes.
+> Verificado: `docker compose up --build` arranca os 5 serviços (db, redis, api, worker, web) e o fluxo completo funciona através do nginx.
 
 ## Desenvolvimento local (sem Docker)
 
@@ -73,10 +73,12 @@ Ainda por fazer (Fase 7): cifragem de credenciais de integrações (não há nen
 
 ## Como foi verificado
 
-- 41 testes automáticos (monitor, API, autenticação, Discord, SSE, migrações). Um teste confirma que a migração Alembic coincide com os modelos.
-- Teste de fumo com API e worker como processos separados, e teste via browser real (Chrome) a percorrer a UI: login, adicionar streamers, permissões, edição, pôr em direto, cronómetros, tempo real via Redis, saúde, integrações, ecrã estreito.
-- PostgreSQL 16 real: migração para cima, para baixo e outra vez para cima, e a suite completa (41 testes) passa em SQLite e em PostgreSQL (`TEST_DATABASE_URL=postgresql+psycopg://... pytest`).
-- **Não verificado:** Docker (existe o cliente mas não havia daemon; os Dockerfiles, o `docker-compose.yml` e o `nginx.conf` nunca foram construídos nem arrancados), o workflow de GitHub Actions (nunca correu), e o envio real para o Discord (testado com transporte simulado).
+- 44 testes automáticos (monitor, API, autenticação, Discord, SSE, migrações). Um teste confirma que a migração Alembic coincide com os modelos e outro que o comando `alembic` funciona fora do `python -m`.
+- A suite completa passa em SQLite e em PostgreSQL 17 (`TEST_DATABASE_URL=postgresql+psycopg://... pytest`), incluindo migração para cima, para baixo e outra vez para cima.
+- GitHub Actions: os três jobs (backend, postgres, frontend) passam.
+- Docker Compose: construído e arrancado; teste de ponta a ponta via nginx (login, streamer simulado, deteção de direto pelo worker, Redis/SSE, saúde).
+- Discord: envio real por webhook verificado (mensagem de teste e notificações de início/fim de direto).
+- Teste via browser real a percorrer a UI.
 
 ## Notas de integrações reais (a validar na Fase 3)
 

@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.deps import audit, get_session
 from app.models import Livestream, Streamer, SystemConfiguration, utcnow
+from app.platforms.simulated import PLATFORM_KEY
 from app.security import CurrentUser
 from app.services.monitor import HEARTBEAT_KEY
 from app.services.sse import sse_stream
@@ -117,8 +118,12 @@ async def health(request: Request, session: Session = Depends(get_session)):
         "free_bytes": usage.free,
         "used_percent": round(100 * (usage.total - usage.free) / usage.total, 1),
     }
+    sim_mode = None
+    if settings.simulation_enabled:
+        row = session.get(SystemConfiguration, PLATFORM_KEY)
+        sim_mode = (row.value if row else {}).get("mode", "ok")
     return {"database": database, "redis": redis, "monitor": monitor, "disk": disk,
-            "simulation_enabled": settings.simulation_enabled}
+            "simulation_enabled": settings.simulation_enabled, "simulation_mode": sim_mode}
 
 
 @router.get("/events")
