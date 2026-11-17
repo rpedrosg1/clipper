@@ -84,3 +84,15 @@ ficam protegidos da limpeza do buffer até o clip ser gerado.
   - Limiar baixado para 0,3 no `.env` (`DETECTION_ENGAGEMENT_THRESHOLD`) para recolher candidatos.
   - Avaliação 👍/👎 na página Momentos (`rating`, migração 0005), filtro por avaliação e
     `/api/moments/summary` (pontuação média dos bons vs maus) para afinar limiar, pesos e desfasamento.
+
+## Melhorias de interface (2026-11-17)
+- Definições editáveis (limiar, pesos, desfasamento do chat), com sugestão de limiar a partir das avaliações.
+- Atalhos no vídeo (B/M/P/→/Esc), visíveis na página e nos botões.
+- Streamers: espectadores atuais (`livestreams.current_viewers`, migração 0006), estado da gravação e
+  momentos por streamer (bons/maus). Diretos: ligação para os momentos de cada direto.
+- Avisos no topo de todas as páginas (`/api/system/alerts`): monitor/gravador/chat parados, gravação
+  falhada, chat a precisar de nova ligação, buffer ou disco quase cheios.
+- Discord por canais: `DISCORD_WEBHOOK_MOMENTS` (momentos; nada é enviado se vazio) e
+  `DISCORD_WEBHOOK_ALERTS` (falhas; senão vai para o geral).
+- Corrigido: a UI encravava (pedidos em fila) depois de abrir vídeos ou de vários refreshes, por causa do
+  limite de 6 ligações HTTP/1.1 do browser.

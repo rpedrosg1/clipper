@@ -16,6 +16,7 @@ from app.detection.scoring import DetectorConfig
 from app.detection.worker import DetectionWorker
 from app.logging_setup import setup_logging
 from app.services.events import make_bus
+from app.services.notifier import DiscordNotifier
 
 log = logging.getLogger("clipper.detector")
 
@@ -39,6 +40,9 @@ async def main() -> None:
         chat=ChatStore(f"{settings.media_dir}/chat"),
         chat_offset_seconds=settings.detection_chat_offset_seconds,
         footage_keep_days=settings.moments_keep_days,
+        notifier=DiscordNotifier(settings.discord_webhook_url, moments_url=settings.discord_webhook_moments,
+                                 alerts_url=settings.discord_webhook_alerts),
+        dashboard_url=settings.dashboard_url,
         footage_max_bytes=int(settings.moments_max_total_gb * 1024**3),
         before_seconds=settings.detection_before_seconds,
         after_seconds=settings.detection_after_seconds,

@@ -32,7 +32,7 @@ async def main() -> None:
     manager = RecordingManager(
         session_factory,
         adapters=build_adapters(session_factory, settings),
-        notifier=DiscordNotifier(settings.discord_webhook_url),
+        notifier=DiscordNotifier(settings.discord_webhook_url, alerts_url=settings.discord_webhook_alerts),
         bus=make_bus(settings.redis_url),
         media_root=settings.media_dir,
         start_process=start_recording_process,

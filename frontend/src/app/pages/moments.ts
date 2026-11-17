@@ -1,5 +1,6 @@
 import { Component, DestroyRef, ElementRef, OnInit, computed, inject, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { ActivatedRoute, Router } from '@angular/router';
 import { Api } from '../api';
 import { Events } from '../events';
 import { Moment, MomentsSummary, Streamer } from '../models';
@@ -62,7 +63,7 @@ const SAFETY_REFRESH_MS = 30_000; // in case a real-time event was missed
         <select (change)="streamerId.set($any($event.target).value); load()">
           <option value="">Todos</option>
           @for (s of streamers(); track s.id) {
-            <option [value]="s.id">{{ s.display_name || s.username }} ({{ platform(s.platform) }})</option>
+            <option [value]="s.id" [selected]="s.id === streamerId()">{{ s.display_name || s.username }} ({{ platform(s.platform) }})</option>
           }
         </select>
       </label>
@@ -83,6 +84,17 @@ const SAFETY_REFRESH_MS = 30_000; // in case a real-time event was missed
         </select>
       </label>
     </div>
+
+    @if (livestreamId()) {
+      <p>
+        <span class="pill live">Só os momentos de um direto</span>
+        <button class="link-btn" type="button" (click)="clearLivestream()">ver todos</button>
+      </p>
+    }
+
+    <p class="muted shortcuts-hint">
+      ⌨️ No vídeo: <kbd>B</kbd> bom · <kbd>M</kbd> mau · <kbd>P</kbd> ir para o pico · <kbd>→</kbd> seguinte por avaliar · <kbd>Esc</kbd> fechar
+    </p>
 
     <div class="scroll">
       <table class="moments-table">
@@ -154,7 +166,8 @@ const SAFETY_REFRESH_MS = 30_000; // in case a real-time event was missed
       </table>
     </div>
 
-    <dialog #player class="player" (close)="playing.set(null)" (click)="backdropClose($event)" aria-labelledby="player-title">
+    <dialog #player class="player" (close)="onClosed()" (click)="backdropClose($event)" (keydown)="shortcut($event)"
+            aria-labelledby="player-title">
       @if (current(); as m) {
         <header class="player-head">
           <div>
@@ -166,19 +179,22 @@ const SAFETY_REFRESH_MS = 30_000; // in case a real-time event was missed
         <video #video [src]="'/api/moments/' + m.id + '/footage'" controls autoplay preload="metadata" class="player-video"></video>
         <div class="player-actions">
           <button class="btn" type="button" [class.primary]="m.rating === 'good'" [attr.aria-pressed]="m.rating === 'good'"
-                  (click)="rate(m, 'good', true)">👍 Bom</button>
+                  (click)="rate(m, 'good', true)">👍 Bom <kbd>B</kbd></button>
           <button class="btn" type="button" [class.danger]="m.rating === 'bad'" [attr.aria-pressed]="m.rating === 'bad'"
-                  (click)="rate(m, 'bad', true)">👎 Mau</button>
+                  (click)="rate(m, 'bad', true)">👎 Mau <kbd>M</kbd></button>
           <button class="btn small" type="button" (click)="seekPeak(video, m)" title="O pico está a {{ peakOffset(m) }} s do início">
-            ⏩ Ir para o pico
+            ⏩ Ir para o pico <kbd>P</kbd>
           </button>
           <span class="spacer"></span>
           <a class="btn small" [href]="'/api/moments/' + m.id + '/footage'" download>Descarregar</a>
           <button class="btn small" type="button" (click)="openNextUnrated()" [disabled]="!nextUnrated(m.id)">
-            Seguinte por avaliar ›
+            Seguinte por avaliar <kbd>→</kbd>
           </button>
         </div>
-        <p class="muted" style="margin:0">Esc ou clique fora da janela para fechar. Avaliar passa ao seguinte automaticamente.</p>
+        <p class="muted" style="margin:0">
+          Atalhos: <kbd>B</kbd> bom · <kbd>M</kbd> mau · <kbd>P</kbd> pico · <kbd>→</kbd> seguinte · <kbd>Esc</kbd> fechar
+          (ou clique fora da janela). Avaliar passa ao seguinte automaticamente.
+        </p>
       }
     </dialog>
   `,
@@ -188,10 +204,14 @@ export class Moments implements OnInit {
   private events = inject(Events);
   private momentsState = inject(MomentsState);
   private dialog = viewChild.required<ElementRef<HTMLDialogElement>>('player');
+  private video = viewChild<ElementRef<HTMLVideoElement>>('video');
+  private route = inject(ActivatedRoute);
+  private router = inject(Router);
 
   protected rows = signal<Moment[]>([]);
   protected streamers = signal<Streamer[]>([]);
   protected streamerId = signal('');
+  protected livestreamId = signal('');
   protected sort = signal<'recent' | 'engagement'>('recent');
   protected rating = signal('');
   protected summary = signal<MomentsSummary | null>(null);
@@ -217,6 +237,9 @@ export class Moments implements OnInit {
   }
 
   async ngOnInit(): Promise<void> {
+    const q = this.route.snapshot.queryParamMap;
+    this.streamerId.set(q.get('streamer') ?? '');
+    this.livestreamId.set(q.get('livestream') ?? '');
     try {
       this.streamers.set(await this.api.streamers());
     } catch (e) {
@@ -228,7 +251,12 @@ export class Moments implements OnInit {
   async load(): Promise<void> {
     try {
       const [rows, summary] = await Promise.all([
-        this.api.moments({ streamerId: this.streamerId() || undefined, sort: this.sort(), rating: this.rating() || undefined }),
+        this.api.moments({
+          streamerId: this.streamerId() || undefined,
+          livestreamId: this.livestreamId() || undefined,
+          sort: this.sort(),
+          rating: this.rating() || undefined,
+        }),
         this.api.momentsSummary(),
       ]);
       if (this.known === null) {
@@ -255,13 +283,32 @@ export class Moments implements OnInit {
   // ------------------------------------------------------------ player
   open(m: Moment): void {
     this.seen(m.id);
+    if (this.playing() && this.playing() !== m.id) this.releaseVideo();
     this.playing.set(m.id);
     const d = this.dialog().nativeElement;
     if (!d.open) d.showModal();
   }
 
   close(): void {
-    this.dialog().nativeElement.close(); // (close) clears `playing`
+    this.dialog().nativeElement.close(); // fires (close) -> onClosed()
+  }
+
+  onClosed(): void {
+    this.releaseVideo();
+    this.playing.set(null);
+  }
+
+  /**
+   * Chrome keeps a removed <video>'s download open, and HTTP/1.1 allows only 6 connections per server:
+   * a few opened videos used to stall every other request (the page stopped updating until a refresh).
+   * Emptying src + load() aborts the download right away.
+   */
+  private releaseVideo(): void {
+    const v = this.video()?.nativeElement;
+    if (!v) return;
+    v.pause();
+    v.removeAttribute('src');
+    v.load();
   }
 
   backdropClose(event: MouseEvent): void {
@@ -288,6 +335,26 @@ export class Moments implements OnInit {
   seekPeak(video: HTMLVideoElement, m: Moment): void {
     video.currentTime = Math.max(0, this.peakOffset(m) - 5); // a few seconds of build-up before the peak
     void video.play();
+  }
+
+  clearLivestream(): void {
+    this.livestreamId.set('');
+    void this.router.navigate([], { queryParams: { livestream: null }, queryParamsHandling: 'merge' });
+    void this.load();
+  }
+
+  shortcut(event: KeyboardEvent): void {
+    const m = this.current();
+    if (!m || event.ctrlKey || event.metaKey || event.altKey) return;
+    const key = event.key.toLowerCase();
+    if (key === 'b') void this.rate(m, 'good', true);
+    else if (key === 'm') void this.rate(m, 'bad', true);
+    else if (key === 'p') {
+      const v = this.video()?.nativeElement;
+      if (v) this.seekPeak(v, m);
+    } else if (key === 'arrowright' || key === 'n') this.openNextUnrated();
+    else return;
+    event.preventDefault(); // keep the video element from also reacting (e.g. → seeks 5 s)
   }
 
   // ------------------------------------------------------------ rating

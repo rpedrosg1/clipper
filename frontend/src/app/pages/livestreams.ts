@@ -1,5 +1,6 @@
 import { Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { RouterLink } from '@angular/router';
 import { Api } from '../api';
 import { Events } from '../events';
 import { Livestream, Streamer } from '../models';
@@ -12,6 +13,7 @@ const REASON: Record<string, string> = {
 
 @Component({
   selector: 'app-livestreams',
+  imports: [RouterLink],
   template: `
     <h1>Diretos</h1>
     <p class="sub">Histórico dos diretos detetados. Os que ainda decorrem aparecem primeiro com o tempo a correr.</p>
@@ -42,6 +44,7 @@ const REASON: Record<string, string> = {
             <th class="num">Duração</th>
             <th>Estado</th>
             <th>Gravação</th>
+            <th>Momentos</th>
           </tr>
         </thead>
         <tbody>
@@ -76,9 +79,16 @@ const REASON: Record<string, string> = {
                   <span class="muted">—</span>
                 }
               </td>
+              <td>
+                @if (l.moments) {
+                  <a [routerLink]="['/momentos']" [queryParams]="{ livestream: l.id }">{{ l.moments }} momento{{ l.moments === 1 ? '' : 's' }} ›</a>
+                } @else {
+                  <span class="muted">—</span>
+                }
+              </td>
             </tr>
           } @empty {
-            <tr><td colspan="6" class="muted">{{ loaded() ? 'Ainda não foram detetados diretos.' : 'A carregar…' }}</td></tr>
+            <tr><td colspan="7" class="muted">{{ loaded() ? 'Ainda não foram detetados diretos.' : 'A carregar…' }}</td></tr>
           }
         </tbody>
       </table>

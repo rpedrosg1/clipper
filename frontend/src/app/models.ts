@@ -15,6 +15,9 @@ export interface Streamer {
   last_live_at: string | null;
   created_at: string;
   monitoring_supported: boolean;
+  current_viewers: number | null;
+  recording_status: RecordingStatus | null;
+  moments: { total: number; good: number; bad: number };
 }
 
 export interface Livestream {
@@ -30,6 +33,7 @@ export interface Livestream {
   duration_seconds: number;
   recording_status: RecordingStatus | null;
   recording_error: string | null;
+  moments: number;
 }
 
 export type RecordingStatus = 'RECORDING' | 'RECONNECTING' | 'FAILED' | 'STOPPED';
@@ -169,4 +173,18 @@ export interface TwitchChatPoll {
   login?: string;
   error?: string;
   interval?: number;
+}
+
+export interface DetectionSettings {
+  engagement_threshold: number;
+  weights: { chat_rate: number; audio_loudness: number; reaction_rate: number };
+  chat_offset_seconds: number;
+  defaults?: Omit<DetectionSettings, 'defaults'>;
+}
+
+export interface SystemAlert {
+  kind: string;
+  level: 'error' | 'warning';
+  message: string;
+  link: string;
 }

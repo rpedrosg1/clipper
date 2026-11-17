@@ -1,12 +1,14 @@
 import { Component, OnInit, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { RouterLink } from '@angular/router';
 import { Api, StreamerPatch } from '../api';
 import { Events } from '../events';
 import { Permission, Platform, Streamer } from '../models';
-import { PLATFORM_LABEL, errorMessage, formatRelative } from '../util';
+import { PLATFORM_LABEL, errorMessage, formatRelative, RECORDING_LABEL } from '../util';
 
 @Component({
   selector: 'app-streamers',
+  imports: [RouterLink],
   template: `
     <h1>Streamers</h1>
     <p class="sub">
@@ -45,6 +47,8 @@ import { PLATFORM_LABEL, errorMessage, formatRelative } from '../util';
           <tr>
             <th>Streamer</th>
             <th>Estado</th>
+            <th class="num">Espectadores</th>
+            <th>Momentos</th>
             <th>Última vez em direto</th>
             <th>Monitorizar</th>
             <th>Permissão de clips</th>
@@ -67,12 +71,24 @@ import { PLATFORM_LABEL, errorMessage, formatRelative } from '../util';
               <td>
                 @if (s.is_live) {
                   <span class="pill live">Em direto</span>
+                  @if (s.recording_status) {
+                    <div><span class="pill" [class.warn]="s.recording_status === 'FAILED'">{{ recLabel[s.recording_status] }}</span></div>
+                  }
                 } @else if (!s.monitoring_enabled) {
                   <span class="pill">Monitorização desligada</span>
                 } @else if (!s.monitoring_supported) {
                   <span class="pill warn" title="A integração real desta plataforma ainda não foi implementada">Sem suporte ainda</span>
                 } @else {
                   <span class="pill">Offline</span>
+                }
+              </td>
+              <td class="num">{{ s.is_live && s.current_viewers !== null ? viewers(s.current_viewers) : '—' }}</td>
+              <td>
+                @if (s.moments.total) {
+                  <a [routerLink]="['/momentos']" [queryParams]="{ streamer: s.id }">{{ s.moments.total }}</a>
+                  <span class="muted"> · 👍 {{ s.moments.good }} · 👎 {{ s.moments.bad }}</span>
+                } @else {
+                  <span class="muted">—</span>
                 }
               </td>
               <td class="muted">{{ relative(s.last_live_at) }}</td>
@@ -109,7 +125,7 @@ import { PLATFORM_LABEL, errorMessage, formatRelative } from '../util';
               </td>
             </tr>
           } @empty {
-            <tr><td colspan="7" class="muted">{{ loaded() ? 'Ainda não adicionaste nenhum streamer.' : 'A carregar…' }}</td></tr>
+            <tr><td colspan="9" class="muted">{{ loaded() ? 'Ainda não adicionaste nenhum streamer.' : 'A carregar…' }}</td></tr>
           }
         </tbody>
       </table>
@@ -138,6 +154,8 @@ import { PLATFORM_LABEL, errorMessage, formatRelative } from '../util';
   styles: `.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }`,
 })
 export class Streamers implements OnInit {
+  protected recLabel = RECORDING_LABEL;
+  protected viewers = (n: number) => n.toLocaleString('pt-PT');
   private api = inject(Api);
   private events = inject(Events);
 

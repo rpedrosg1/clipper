@@ -126,6 +126,7 @@ class Monitor:
                     platform_stream_id=status.stream_id,
                     title=(status.title or None),
                     peak_viewers=status.viewers,
+                    current_viewers=status.viewers,
                     started_at=status.started_at or now,
                 )
                 s.add(live)
@@ -152,6 +153,7 @@ class Monitor:
                     live.title = status.title
                 if status.viewers is not None:
                     live.peak_viewers = max(live.peak_viewers or 0, status.viewers)
+                    live.current_viewers = status.viewers
             return
 
         if not st.is_live:

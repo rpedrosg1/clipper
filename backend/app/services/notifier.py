@@ -12,6 +12,9 @@ COLOR_ENDED = 0x6B7280
 COLOR_TEST = 0x2F4BFF
 COLOR_RECORDING = 0x16A34A
 COLOR_FAILED = 0xB91C1C
+COLOR_MOMENT = 0xF59E0B
+MOMENT_LABEL = {"combined": "Vários sinais", "audio_spike": "Pico de áudio", "chat_spike": "Pico de chat",
+                "reaction": "Reações no chat"}
 
 
 @dataclass
@@ -32,21 +35,25 @@ def _fmt_duration(seconds: int) -> str:
 
 
 class DiscordNotifier:
-    def __init__(self, webhook_url: str | None, client: httpx.AsyncClient | None = None):
+    def __init__(self, webhook_url: str | None, client: httpx.AsyncClient | None = None,
+                 moments_url: str | None = None, alerts_url: str | None = None):
         self._url = webhook_url
+        self._moments_url = moments_url
+        self._alerts_url = alerts_url or webhook_url
         self._client = client or httpx.AsyncClient(timeout=10)
 
     @property
     def enabled(self) -> bool:
         return bool(self._url)
 
-    async def _send(self, embed: dict) -> bool:
-        if not self._url:
+    async def _send(self, embed: dict, url: str | None = None) -> bool:
+        url = url or self._url
+        if not url:
             return False
         payload = {"embeds": [embed], "allowed_mentions": {"parse": []}}
         try:
             for attempt in range(2):
-                r = await self._client.post(self._url, json=payload)
+                r = await self._client.post(url, json=payload)
                 if r.status_code == 429 and attempt == 0:
                     try:
                         wait = float(r.json().get("retry_after", 1))
@@ -117,7 +124,27 @@ class DiscordNotifier:
                     {"name": "Plataforma", "value": platform, "inline": True},
                     {"name": "Dashboard", "value": dashboard_url, "inline": True},
                 ],
-            }
+            },
+            url=self._alerts_url,
+        )
+
+    async def moment_detected(self, *, streamer_name: str, platform: str, event_type: str, engagement: float,
+                              link: str) -> bool:
+        """Only to the moments channel: never floods the general one."""
+        if not self._moments_url:
+            return False
+        return await self._send(
+            {
+                "title": f"Momento em {streamer_name}",
+                "url": link,
+                "description": f"{MOMENT_LABEL.get(event_type, event_type)} · pontuação {round(engagement * 100)}%",
+                "color": COLOR_MOMENT,
+                "fields": [
+                    {"name": "Plataforma", "value": platform, "inline": True},
+                    {"name": "Ver e avaliar", "value": link, "inline": True},
+                ],
+            },
+            url=self._moments_url,
         )
 
     async def test(self, dashboard_url: str) -> bool:

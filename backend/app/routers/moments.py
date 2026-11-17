@@ -56,6 +56,7 @@ def _out(e: DetectedEvent, st: Streamer) -> MomentOut:
 @router.get("/moments", response_model=list[MomentOut])
 def list_moments(
     streamer_id: uuid.UUID | None = None,
+    livestream_id: uuid.UUID | None = None,
     platform: str | None = None,
     sort: Literal["recent", "engagement"] = "recent",
     rating: Literal["good", "bad", "unrated"] | None = None,
@@ -66,6 +67,8 @@ def list_moments(
     q = select(DetectedEvent, Streamer).join(Streamer, DetectedEvent.streamer_id == Streamer.id)
     if streamer_id:
         q = q.where(DetectedEvent.streamer_id == streamer_id)
+    if livestream_id:
+        q = q.where(DetectedEvent.livestream_id == livestream_id)
     if platform:
         q = q.where(DetectedEvent.platform == platform)
     if rating == "unrated":

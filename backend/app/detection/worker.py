@@ -13,7 +13,7 @@ messages per second and reactions (emotes + laughs) per second, both smoothed ov
 import asyncio
 import logging
 import uuid
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable
@@ -32,6 +32,7 @@ from app.models import (
     Streamer,
 )
 from app.recording.buffer import extract_window, list_segments
+from app.settings_store import load_detection
 
 log = logging.getLogger("clipper.detector")
 
@@ -42,6 +43,7 @@ class _Track:
     directory: Path
     streamer_id: uuid.UUID
     platform: str
+    name: str
     since: datetime  # ignore footage older than this
     last_start: datetime | None = None
     pending: list[Moment] = field(default_factory=list)
@@ -64,6 +66,8 @@ class DetectionWorker:
         chat_offset_seconds: int = 0,
         footage_keep_days: int = 7,
         footage_max_bytes: int = 10 * 1024**3,
+        notifier=None,
+        dashboard_url: str = "",
     ):
         self._sf = session_factory
         self._events_dir = Path(media_root) / "events"
@@ -80,9 +84,34 @@ class DetectionWorker:
         self._footage_keep = timedelta(days=footage_keep_days)
         self._footage_max = footage_max_bytes
         self._last_prune: datetime | None = None
+        self._notifier = notifier
+        self._dashboard_url = dashboard_url.rstrip("/")
+
+    @property
+    def config(self) -> DetectorConfig:
+        return self._config
+
+    @property
+    def chat_offset_seconds(self) -> int:
+        return int(self._chat_offset.total_seconds())
+
+    def _apply_saved_settings(self, s) -> None:
+        saved = load_detection(s)
+        if saved is None:
+            return
+        cfg = replace(self._config, engagement_threshold=saved.engagement_threshold,
+                      weights=saved.weights.model_dump())
+        if cfg != self._config:
+            log.info("detection settings applied", extra={"threshold": cfg.engagement_threshold,
+                                                          "weights": cfg.weights})
+            self._config = cfg
+            for track in self._tracks.values():
+                track.detector.cfg = cfg  # baselines are kept; only scoring changes
+        self._chat_offset = timedelta(seconds=saved.chat_offset_seconds)
 
     async def tick(self, now: datetime) -> None:
         with self._sf() as s:
+            self._apply_saved_settings(s)
             rows = s.execute(
                 select(Recording, Livestream, Streamer)
                 .join(Livestream, Recording.livestream_id == Livestream.id)
@@ -102,6 +131,7 @@ class DetectionWorker:
                     directory=Path(rec.segment_dir),
                     streamer_id=st.id,
                     platform=st.platform,
+                    name=st.display_name or st.username,
                     since=max(rec.started_at, now - self._lookback),
                 )
                 self._tracks[lid] = track
@@ -209,6 +239,13 @@ class DetectionWorker:
             "event": str(event.id), "streamer": str(track.streamer_id), "type": m.event_type,
             "engagement": m.engagement, "confidence": m.confidence, "at": m.peak_at.isoformat(),
         })
+        if self._notifier is not None:
+            try:
+                await self._notifier.moment_detected(
+                    streamer_name=track.name, platform=track.platform, event_type=m.event_type,
+                    engagement=m.engagement, link=f"{self._dashboard_url}/momentos")
+            except Exception:  # a notification must never stop detection
+                log.exception("moment notification failed")
         await self._bus.publish("event.detected", {
             "id": str(event.id), "streamer_id": str(track.streamer_id), "event_at": m.peak_at.isoformat(),
             "engagement": m.engagement, "status": event.status,

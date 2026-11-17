@@ -1,6 +1,8 @@
-import { Component, OnDestroy, OnInit, inject } from '@angular/core';
+import { Component, DestroyRef, OnDestroy, OnInit, inject, signal } from '@angular/core';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
+import { Api } from './api';
 import { Auth } from './auth';
+import { SystemAlert } from './models';
 import { Events } from './events';
 import { MomentsState } from './moments-state';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
@@ -23,6 +25,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
             }
           </a>
           <a routerLink="/integracoes" routerLinkActive="active">Integrações</a>
+          <a routerLink="/definicoes" routerLinkActive="active">Definições</a>
           <a routerLink="/saude" routerLinkActive="active">Saúde do sistema</a>
         </nav>
         <div class="rail-foot">
@@ -34,7 +37,18 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
           <button class="link-btn" type="button" (click)="logout()">Terminar sessão</button>
         </div>
       </aside>
-      <main class="main"><router-outlet /></main>
+      <main class="main">
+        @if (alerts().length) {
+          <div class="alerts" role="region" aria-label="Avisos">
+            @for (a of alerts(); track a.kind + a.message) {
+              <a class="alert" [class.error]="a.level === 'error'" [routerLink]="a.link">
+                <span aria-hidden="true">{{ a.level === 'error' ? '⛔' : '⚠️' }}</span> {{ a.message }}
+              </a>
+            }
+          </div>
+        }
+        <router-outlet />
+      </main>
     </div>
   `,
 })
@@ -42,21 +56,35 @@ export class Shell implements OnInit, OnDestroy {
   protected auth = inject(Auth);
   protected events = inject(Events);
   protected moments = inject(MomentsState);
+  protected alerts = signal<SystemAlert[]>([]);
+  private api = inject(Api);
   private router = inject(Router);
 
   constructor() {
     this.events.stream.pipe(takeUntilDestroyed()).subscribe((e) => {
       if (e.type === 'event.detected' || e.type === 'events.reconnected') void this.moments.refresh();
+      if (e.type !== 'event.detected') void this.loadAlerts();
     });
+    const timer = setInterval(() => void this.loadAlerts(), 60_000);
+    inject(DestroyRef).onDestroy(() => clearInterval(timer));
   }
 
   ngOnInit(): void {
     this.events.connect();
     void this.moments.refresh();
+    void this.loadAlerts();
   }
 
   ngOnDestroy(): void {
     this.events.disconnect();
+  }
+
+  private async loadAlerts(): Promise<void> {
+    try {
+      this.alerts.set(await this.api.alerts());
+    } catch {
+      // the pages show their own errors; a failed check must not add noise here
+    }
   }
 
   async logout(): Promise<void> {

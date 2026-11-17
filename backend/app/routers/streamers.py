@@ -7,7 +7,16 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.deps import audit, get_session
-from app.models import AuditLog, Livestream, PermissionStatus, Streamer, SystemConfiguration, utcnow
+from app.models import (
+    AuditLog,
+    DetectedEvent,
+    Livestream,
+    PermissionStatus,
+    Recording,
+    Streamer,
+    SystemConfiguration,
+    utcnow,
+)
 from app.platforms.simulated import PLATFORM_KEY, sim_key
 from app.schemas import (
     AuditOut,
@@ -62,7 +71,32 @@ def list_streamers(
         q = q.where(Streamer.platform == platform)
     if live is not None:
         q = q.where(Streamer.is_live.is_(live))
-    return [to_out(request, s) for s in session.scalars(q)]
+    streamers = session.scalars(q).all()
+
+    # open livestream per streamer: viewers now + recording state
+    open_rows = session.execute(
+        select(Livestream.streamer_id, Livestream.current_viewers, Livestream.peak_viewers, Recording.status)
+        .outerjoin(Recording, Recording.livestream_id == Livestream.id)
+        .where(Livestream.ended_at.is_(None))
+    ).all()
+    live_info = {sid: (cur if cur is not None else peak, rec) for sid, cur, peak, rec in open_rows}
+    counts: dict = {}
+    for sid, rating, n in session.execute(
+        select(DetectedEvent.streamer_id, DetectedEvent.rating, func.count()).group_by(
+            DetectedEvent.streamer_id, DetectedEvent.rating)
+    ).all():
+        c = counts.setdefault(sid, {"total": 0, "good": 0, "bad": 0})
+        c["total"] += n
+        if rating in ("good", "bad"):
+            c[rating] += n
+
+    out = []
+    for st in streamers:
+        o = to_out(request, st)
+        o.current_viewers, o.recording_status = live_info.get(st.id, (None, None))
+        o.moments = counts.get(st.id, {"total": 0, "good": 0, "bad": 0})
+        out.append(o)
+    return out
 
 
 @router.post("/streamers", response_model=StreamerOut, status_code=201)
@@ -177,7 +211,18 @@ def list_livestreams(
     if streamer_id:
         q = q.where(Livestream.streamer_id == streamer_id)
     now = utcnow()
-    return [_livestream_out(live, now) for live in session.scalars(q)]
+    lives = session.scalars(q).all()
+    per_live = dict(session.execute(
+        select(DetectedEvent.livestream_id, func.count())
+        .where(DetectedEvent.livestream_id.in_([lv.id for lv in lives]))
+        .group_by(DetectedEvent.livestream_id)
+    ).all()) if lives else {}
+    out = []
+    for live in lives:
+        o = _livestream_out(live, now)
+        o.moments = per_live.get(live.id, 0)
+        out.append(o)
+    return out
 
 
 @router.get("/streamers/{streamer_id}/livestreams", response_model=list[LivestreamOut])

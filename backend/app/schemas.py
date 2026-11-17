@@ -54,6 +54,9 @@ class StreamerOut(BaseModel):
     last_live_at: datetime | None
     created_at: datetime
     monitoring_supported: bool = False
+    current_viewers: int | None = None
+    recording_status: str | None = None
+    moments: dict = Field(default_factory=lambda: {"total": 0, "good": 0, "bad": 0})
 
 
 class LivestreamOut(BaseModel):
@@ -69,6 +72,7 @@ class LivestreamOut(BaseModel):
     duration_seconds: int
     recording_status: str | None = None
     recording_error: str | None = None
+    moments: int = 0
 
 
 class SimLive(BaseModel):

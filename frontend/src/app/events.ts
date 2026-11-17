@@ -32,9 +32,18 @@ export class Events {
       );
     }
     this.source = source;
+    // Close the stream as soon as the page goes away (refresh, navigation, tab closed). Otherwise the
+    // old stream lingers for a while and, with HTTP/1.1's limit of 6 connections per server, a few
+    // refreshes were enough to leave every new request of the dashboard waiting.
+    window.addEventListener('pagehide', this.closeOnLeave);
   }
 
+  private closeOnLeave = (): void => {
+    this.source?.close();
+  };
+
   disconnect(): void {
+    window.removeEventListener('pagehide', this.closeOnLeave);
     this.source?.close();
     this.source = undefined;
     this.connected.set(false);

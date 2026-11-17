@@ -28,7 +28,9 @@ class Settings(BaseSettings):
     cors_origins: list[str] = []
 
     # Discord (outgoing webhook only)
-    discord_webhook_url: str | None = None
+    discord_webhook_url: str | None = None      # general: streams started/ended, recordings started
+    discord_webhook_moments: str | None = None  # optional channel for detected moments (nothing sent if unset)
+    discord_webhook_alerts: str | None = None   # optional channel for failures (falls back to the general one)
     dashboard_url: str = "http://localhost:4200"
 
     # Monitoring
@@ -76,13 +78,13 @@ class Settings(BaseSettings):
             raise ValueError("SECRET_KEY must have at least 32 characters")
         return v
 
-    @field_validator("discord_webhook_url")
+    @field_validator("discord_webhook_url", "discord_webhook_moments", "discord_webhook_alerts")
     @classmethod
-    def _discord_url(cls, v: str | None) -> str | None:
+    def _discord_url(cls, v: str | None, info) -> str | None:
         if not v:
             return None
         if not v.startswith(DISCORD_WEBHOOK_PREFIXES):
-            raise ValueError("DISCORD_WEBHOOK_URL must be a discord.com webhook URL")
+            raise ValueError(f"{info.field_name.upper()} must be a discord.com webhook URL")
         return v
 
     @field_validator("monitor_interval_seconds")

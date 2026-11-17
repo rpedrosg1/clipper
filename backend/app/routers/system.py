@@ -161,3 +161,69 @@ async def events(request: Request):
         media_type="text/event-stream",
         headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
     )
+
+
+def _age(value: dict | None) -> float | None:
+    if not value or not value.get("last_tick_at"):
+        return None
+    return (datetime.now(timezone.utc) - datetime.fromisoformat(value["last_tick_at"])).total_seconds()
+
+
+@router.get("/system/alerts")
+def alerts(request: Request, session: Session = Depends(get_session)):
+    """What needs the user's attention right now, for the banner at the top of every page."""
+    settings = request.app.state.settings
+    out = []
+
+    def add(kind, level, message, link):
+        out.append({"kind": kind, "level": level, "message": message, "link": link})
+
+    monitor = session.get(SystemConfiguration, HEARTBEAT_KEY)
+    age = _age(monitor.value if monitor else None)
+    if age is None or age > settings.monitor_interval_seconds * 3:
+        add("monitor_stopped", "error", "O monitor não está a correr: deixas de saber quem entra em direto.", "/saude")
+    elif monitor:
+        for name, p in (monitor.value.get("platforms") or {}).items():
+            if p.get("status") == "error":
+                add("platform_error", "warning", f"{name}: {p.get('last_error') or 'erro na verificação'}", "/saude")
+
+    wants_recording = session.scalar(
+        select(func.count()).select_from(Streamer).where(Streamer.recording_enabled.is_(True))
+    )
+    recorder = session.get(SystemConfiguration, RECORDER_HEARTBEAT_KEY)
+    rage = _age(recorder.value if recorder else None)
+    if wants_recording and (rage is None or rage > max(30, settings.recorder_interval_seconds * 6)):
+        add("recorder_stopped", "error", "O gravador não está a correr: os diretos não estão a ser gravados.", "/saude")
+    if recorder and recorder.value.get("buffer_limit_bytes"):
+        used = recorder.value.get("buffer_bytes", 0) / recorder.value["buffer_limit_bytes"]
+        if used > 0.9:
+            add("buffer_full", "warning", f"O buffer de gravação está a {round(used * 100)}% do limite.", "/saude")
+
+    for rec, st in session.execute(
+        select(Recording, Streamer).join(Streamer, Recording.streamer_id == Streamer.id)
+        .where(Recording.status == "FAILED")
+    ).all():
+        add("recording_failed", "error",
+            f"A gravação de {st.display_name or st.username} falhou: {rec.error or 'sem imagens novas'}", "/diretos")
+
+    status = TwitchUserTokenStore(request.app.state.session_factory, request.app.state.vault,
+                                  request.app.state.twitch_user_auth).status()
+    if status.get("needs_reconnect"):
+        add("chat_reconnect", "warning", "A autorização do chat da Twitch expirou: volta a ligar.", "/integracoes")
+    elif status.get("connected"):
+        chat = session.get(SystemConfiguration, CHAT_HEARTBEAT_KEY)
+        twitch_recording = session.scalar(
+            select(func.count()).select_from(Recording).join(Streamer, Recording.streamer_id == Streamer.id)
+            .where(Streamer.platform == "twitch", Recording.status.in_(ACTIVE_RECORDING))
+        )
+        cage = _age(chat.value if chat else None)
+        if twitch_recording and (cage is None or cage > 60):
+            add("chat_stopped", "warning", "O leitor de chat não está a correr: a deteção só usa o áudio.", "/saude")
+
+    media = Path(settings.media_dir)
+    media.mkdir(parents=True, exist_ok=True)
+    usage = shutil.disk_usage(media)
+    used_percent = 100 * (usage.total - usage.free) / usage.total
+    if used_percent > 90:
+        add("disk_full", "warning", f"Disco a {round(used_percent)}%: gravações e momentos podem falhar.", "/saude")
+    return out

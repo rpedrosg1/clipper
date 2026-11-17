@@ -10,8 +10,10 @@ import {
   Permission,
   Platform,
   Streamer,
+  DetectionSettings,
   Moment,
   MomentsSummary,
+  SystemAlert,
   TwitchChatPoll,
   TwitchChatStart,
   TwitchChatStatus,
@@ -51,16 +53,22 @@ export class Api {
     return firstValueFrom(this.http.get<Livestream[]>(`/api/livestreams?${q}`));
   };
 
-  moments = (opts: { streamerId?: string; sort?: 'recent' | 'engagement'; rating?: string } = {}) => {
+  moments = (opts: { streamerId?: string; livestreamId?: string; sort?: 'recent' | 'engagement'; rating?: string } = {}) => {
     const q = new URLSearchParams({ limit: '100', sort: opts.sort ?? 'recent' });
     if (opts.streamerId) q.set('streamer_id', opts.streamerId);
     if (opts.rating) q.set('rating', opts.rating);
+    if (opts.livestreamId) q.set('livestream_id', opts.livestreamId);
     return firstValueFrom(this.http.get<Moment[]>(`/api/moments?${q}`));
   };
 
   rateMoment = (id: string, rating: 'good' | 'bad' | null) =>
     firstValueFrom(this.http.patch<Moment>(`/api/moments/${id}`, { rating }));
   momentsSummary = () => firstValueFrom(this.http.get<MomentsSummary>('/api/moments/summary'));
+
+  detectionSettings = () => firstValueFrom(this.http.get<DetectionSettings>('/api/settings/detection'));
+  saveDetectionSettings = (body: DetectionSettings) =>
+    firstValueFrom(this.http.put<DetectionSettings>('/api/settings/detection', body));
+  alerts = () => firstValueFrom(this.http.get<SystemAlert[]>('/api/system/alerts'));
 
   twitchChat = () => firstValueFrom(this.http.get<TwitchChatStatus>('/api/integrations/twitch-chat'));
   twitchChatConnect = () =>

@@ -228,3 +228,28 @@ dialog.player:not([open]) { display: none; }
   .moments-table td.m-video, .moments-table td.m-rate { align-self: end; }
   .moments-table td.m-rate { text-align: right; }
 }
+
+kbd {
+  display: inline-block; min-width: 1.2em; padding: 0 0.3em; margin: 0 0.1em;
+  border: 1px solid var(--line); border-bottom-width: 2px; border-radius: 4px;
+  font: 600 0.78em/1.5 ui-monospace, SFMono-Regular, Menlo, monospace; text-align: center; color: var(--ink);
+}
+.btn kbd { margin-left: 0.35em; opacity: 0.75; }
+.shortcuts-hint { font-size: 0.9rem; }
+@media (max-width: 40rem) { .shortcuts-hint, .btn kbd { display: none; } }
+
+/* ---- alerts banner (every page) ---- */
+.alerts { display: grid; gap: 0.4rem; margin-bottom: 1.25rem; }
+.alert {
+  display: block; padding: 0.55rem 0.8rem; border-radius: var(--radius); text-decoration: none; color: var(--ink);
+  border: 1px solid var(--warn); background: color-mix(in srgb, var(--warn) 12%, transparent);
+}
+.alert.error { border-color: var(--danger); background: color-mix(in srgb, var(--danger) 10%, transparent); }
+.alert:hover { filter: brightness(0.97); }
+
+/* ---- settings ---- */
+.setting { max-width: 40rem; margin-bottom: 1.25rem; }
+.setting label { display: block; margin-bottom: 0.35rem; }
+.setting input[type="range"] { width: 100%; accent-color: var(--accent); }
+.setting p { margin: 0.3rem 0 0; }
+.hint { padding: 0.5rem 0.75rem; border-left: 3px solid var(--accent); background: color-mix(in srgb, var(--accent) 6%, transparent); }

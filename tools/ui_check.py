@@ -202,11 +202,74 @@ async def main():
             subprocess.run(["docker", "compose", "exec", "-T", "detector", "python", "-c", DELETE_TEST_MOMENT],
                            cwd=str(pathlib.Path(__file__).resolve().parent.parent), check=True, capture_output=True)
 
+            # keyboard shortcuts (the rating is put back afterwards, so calibration data is untouched)
+            target = await p.js("""fetch('/api/moments?rating=unrated&limit=200').then(r => r.json())
+              .then(ms => ms.find(m => m.has_footage)?.id ?? null)""")
+            if target:
+                check("dicas de atalhos visíveis na página", await p.js("document.body.innerText.includes('ir para o pico')"))
+                await p.js(f"""(() => {{ const rows = [...document.querySelectorAll('main tbody tr')];
+                  const btn = rows.flatMap(r => [...r.querySelectorAll('button')]).find(b => b.innerText.includes('Ver'));
+                  btn.click(); }})()""")
+                await asyncio.sleep(1.2)
+                opened = await p.js("document.querySelector('#player-title')?.closest('dialog') && document.querySelector('dialog.player').open")
+                current = await p.js("""fetch('/api/moments?limit=200').then(r => r.json())""")
+                await p.key("b", "KeyB", 66)
+                await asyncio.sleep(1.5)
+                after = await p.js("fetch('/api/moments?limit=200').then(r => r.json())")
+                changed = [m for m in after if m["rating"] == "good" and
+                           next(x for x in current if x["id"] == m["id"])["rating"] is None]
+                check("atalho B avalia o momento aberto como bom", opened and len(changed) == 1)
+                for m in changed:  # restore
+                    await p.js(f"""fetch('/api/moments/{m['id']}', {{method: 'PATCH', headers: {{'Content-Type': 'application/json'}},
+                      body: JSON.stringify({{rating: null}})}}).then(r => r.status)""")
+                await p.key("Escape", "Escape", 27)
+                await asyncio.sleep(0.5)
+
+            await p.goto(BASE + "/definicoes")
+            check("Definições: limiar e pesos editáveis",
+                  await p.js("document.querySelectorAll('main input[type=range]').length") == 5)
+            await p.shot("6-definicoes.png")
+
+            await p.goto(BASE + "/streamers")
+            check("Streamers: colunas de espectadores e momentos",
+                  await p.js("['Espectadores', 'Momentos'].every(t => document.querySelector('main thead').innerText.includes(t))"))
+            await p.shot("7-streamers.png")
+
+            await p.goto(BASE + "/diretos")
+            link = await p.js("[...document.querySelectorAll('main tbody a')].find(a => a.innerText.includes('momento'))?.getAttribute('href') ?? null")
+            check(f"Diretos: ligação para os momentos do direto ({link})", link and "livestream=" in link)
+            if link:
+                await p.goto(BASE + link, wait=3)
+                check("Momentos filtrados por direto", await p.js("document.body.innerText.includes('Só os momentos de um direto')"))
+
+            alerts = await p.js("fetch('/api/system/alerts').then(r => r.json())")
+            shown = await p.js("document.querySelectorAll('.alerts .alert').length")
+            check(f"aviso no topo coerente com a API ({len(alerts)} avisos, {shown} mostrados)", len(alerts) == shown)
+
+            # opening and closing many videos must not starve the page of connections
+            await p.goto(BASE + "/momentos", wait=3)
+            for _ in range(8):
+                await p.js("[...document.querySelectorAll('main tbody button')].find(b => b.innerText.includes('Ver')).click()")
+                await asyncio.sleep(0.8)
+                await p.key("Escape", "Escape", 27)
+                await asyncio.sleep(0.3)
+            t0 = time.time()
+            ok = await p.js("""Promise.race([fetch('/api/moments/summary').then(r => r.ok),
+              new Promise(r => setTimeout(() => r(false), 5000))])""")
+            check(f"API continua a responder depois de abrir/fechar 8 vídeos ({time.time() - t0:.1f} s)", ok)
+
             await p.send("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=2, mobile=True)
             await p.goto(BASE + "/momentos", wait=2.5)
             overflow = await p.js("document.documentElement.scrollWidth > window.innerWidth + 1")
-            visible = await p.js("""(() => { const b = [...document.querySelectorAll('main tbody button')].find(b => b.innerText.includes('Ver'));
-              const r = b.getBoundingClientRect(); return r.right <= window.innerWidth && r.left >= 0; })()""")
+            visible = None
+            for _ in range(12):
+                visible = await p.js("""(() => { const b = [...document.querySelectorAll('main tbody button')].find(b => b.innerText.includes('Ver'));
+                  if (!b) return null; const r = b.getBoundingClientRect(); return r.right <= window.innerWidth && r.left >= 0; })()""")
+                if visible is not None:
+                    break
+                await asyncio.sleep(0.5)
+            if visible is None:
+                print("    (página:", await p.js("location.href + ' | linhas: ' + document.querySelectorAll('main tbody tr').length + ' | ' + document.querySelector('main').innerText.slice(0, 200)"), ")")
             check("telemóvel: botão Ver visível sem deslizar a tabela", visible)
             check("ecrã de telemóvel sem scroll horizontal da página", not overflow)
             await p.shot("4-momentos-telemovel.png")

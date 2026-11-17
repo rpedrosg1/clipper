@@ -43,4 +43,7 @@ Ver `README.md` para arrancar. Resumo:
 ## Ambiente
 - `.env` local já existe (gerado, fora do Git). Docker Compose a funcionar; `ffmpeg`, `streamlink`, `redis` instalados via brew.
 - Precisão temporal: o nome do segmento é a hora UTC de criação (ffmpeg `-strftime 1`, TZ=UTC); o stream chega com latência HLS (segundos) face ao direto: calibrar na Fase 4.
+- Definições de deteção editáveis no dashboard (`/definicoes`, `app/settings_store.py`, chave `settings:detection`): o valor guardado **tem prioridade sobre o `.env`** e o detetor aplica-o em segundos.
+- HTTP/1.1 (nginx sem TLS) = máx. 6 ligações por servidor no browser: fechar o SSE em `pagehide` e libertar `<video>` (src vazio + load()) ao fechar; senão a UI encrava. HTTP/2 só com HTTPS (Fase 7).
+- Verificação da UI: `backend/.venv/bin/python tools/ui_check.py .env <pasta>` (Chrome headless; não grava definições; repõe avaliações).
 - O bash da máquina é 3.2: usar scripts simples ou Python para testes de fumo.
