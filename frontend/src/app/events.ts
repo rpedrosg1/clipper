@@ -10,11 +10,17 @@ export class Events {
   readonly connected = signal(false);
   readonly stream = new Subject<ServerEvent>();
   private source?: EventSource;
+  private openedBefore = false;
 
   connect(): void {
     if (this.source) return;
     const source = new EventSource('/api/events');
-    source.onopen = () => this.connected.set(true);
+    source.onopen = () => {
+      // After a drop, events sent meanwhile are lost: tell the pages to reload what they show.
+      if (this.openedBefore) this.stream.next({ type: 'events.reconnected', data: {} });
+      this.openedBefore = true;
+      this.connected.set(true);
+    };
     // EventSource retries by itself; a closed source (e.g. expired session) does not.
     source.onerror = () => {
       this.connected.set(false);

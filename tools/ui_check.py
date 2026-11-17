@@ -1,0 +1,210 @@
+"""UI regression check: drives headless Chrome (DevTools protocol) against the running stack.
+
+Needs `docker compose up` running and Google Chrome installed. Uses an isolated temporary Chrome
+profile. Creates one temporary moment to check live updates and deletes it at the end.
+
+Usage (from the repo root):
+  backend/.venv/bin/python tools/ui_check.py .env /tmp/ui-screens
+"""
+import asyncio
+import base64
+import json
+import pathlib
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.request
+
+from websockets.asyncio.client import connect
+
+ENV = {}
+for line in pathlib.Path(sys.argv[1]).read_text().splitlines():
+    if "=" in line and not line.lstrip().startswith("#"):
+        k, v = line.split("=", 1)
+        ENV[k.strip()] = v.split(" #")[0].strip()
+OUT = pathlib.Path(sys.argv[2])
+OUT.mkdir(parents=True, exist_ok=True)
+BASE = "http://localhost:8080"
+CHROME = "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome"
+PORT = 9333
+INSERT_TEST_MOMENT = """
+import asyncio
+from datetime import datetime, timedelta, timezone
+from sqlalchemy import select
+from app.config import get_settings
+from app.db import make_engine, make_session_factory
+from app.models import DetectedEvent, Streamer
+from app.services.events import make_bus
+s = get_settings(); sf = make_session_factory(make_engine(s.database_url))
+with sf() as db:
+    st = db.scalars(select(Streamer)).first(); now = datetime.now(timezone.utc)
+    db.add(DetectedEvent(streamer_id=st.id, platform=st.platform, event_at=now, window_start=now - timedelta(seconds=40),
+        window_end=now + timedelta(seconds=15), event_type='combined', signals={}, confidence=0.5, engagement=0.99,
+        status='DETECTED', error='TESTE-UI'))
+    db.commit()
+asyncio.run(make_bus(s.redis_url).publish('event.detected', {'id': 'ui-test'}))
+"""
+DELETE_TEST_MOMENT = """
+from sqlalchemy import delete
+from app.config import get_settings
+from app.db import make_engine, make_session_factory
+from app.models import DetectedEvent
+sf = make_session_factory(make_engine(get_settings().database_url))
+with sf() as db:
+    db.execute(delete(DetectedEvent).where(DetectedEvent.error == 'TESTE-UI')); db.commit()
+"""
+
+
+class Page:
+    def __init__(self, ws):
+        self.ws, self.n = ws, 0
+
+    async def send(self, method, **params):
+        self.n += 1
+        my = self.n
+        await self.ws.send(json.dumps({"id": my, "method": method, "params": params}))
+        while True:
+            msg = json.loads(await self.ws.recv())
+            if msg.get("id") == my:
+                if "error" in msg:
+                    raise RuntimeError(msg["error"])
+                return msg.get("result", {})
+
+    async def js(self, expr):
+        r = await self.send("Runtime.evaluate", expression=expr, awaitPromise=True, returnByValue=True)
+        if "exceptionDetails" in r:
+            raise RuntimeError(r["exceptionDetails"].get("text"))
+        return r["result"].get("value")
+
+    async def goto(self, url, wait=2.5):
+        await self.send("Page.navigate", url=url)
+        await asyncio.sleep(wait)
+
+    async def shot(self, name):
+        data = await self.send("Page.captureScreenshot", format="png")
+        (OUT / name).write_bytes(base64.b64decode(data["data"]))
+
+    async def key(self, key, code, vk):
+        for t in ("keyDown", "keyUp"):
+            await self.send("Input.dispatchKeyEvent", type=t, key=key, code=code, windowsVirtualKeyCode=vk)
+
+    async def click_at(self, x, y):
+        for t in ("mousePressed", "mouseReleased"):
+            await self.send("Input.dispatchMouseEvent", type=t, x=x, y=y, button="left", clickCount=1)
+
+
+async def main():
+    profile = tempfile.mkdtemp(prefix="clipper-ui-")
+    chrome = subprocess.Popen([CHROME, "--headless=new", f"--remote-debugging-port={PORT}", f"--user-data-dir={profile}",
+                               "--window-size=1400,1000", "--no-first-run", "--mute-audio", "about:blank"],
+                              stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    results = []
+
+    def check(name, ok):
+        results.append((name, bool(ok)))
+        print(("OK   " if ok else "FAIL ") + name)
+
+    try:
+        for _ in range(50):
+            try:
+                tabs = json.load(urllib.request.urlopen(f"http://127.0.0.1:{PORT}/json"))
+                ws_url = next(t["webSocketDebuggerUrl"] for t in tabs if t["type"] == "page")
+                break
+            except Exception:
+                time.sleep(0.2)
+        async with connect(ws_url, max_size=50_000_000) as ws:
+            p = Page(ws)
+            await p.send("Page.enable")
+            await p.send("Runtime.enable")
+            await p.send("Emulation.setDeviceMetricsOverride", width=1400, height=1000, deviceScaleFactor=1, mobile=False)
+
+            await p.goto(BASE + "/login")
+            await p.js(f"""(() => {{
+              const set = (sel, v) => {{ const el = document.querySelector(sel); el.value = v; el.dispatchEvent(new Event('input')); }};
+              set('input[name=username]', {json.dumps(ENV['ADMIN_USERNAME'])});
+              set('input[name=password]', {json.dumps(ENV['ADMIN_PASSWORD'])});
+              document.querySelector('form.login button[type=submit]').click();
+            }})()""")
+            await asyncio.sleep(2.5)
+            check("login", await p.js("location.pathname") == "/")
+            check("visão geral mostra 'Momentos recentes'", await p.js("document.body.innerText.includes('Momentos recentes')"))
+            check("atividade sem nomes técnicos (recording./moment.)",
+                  not await p.js("/\\b(recording|moment|integration)\\.[a-z_.]+/.test(document.querySelector('main').innerText)"))
+            await p.shot("1-visao-geral.png")
+
+            badge = await p.js("document.querySelector('.nav .badge')?.innerText ?? null")
+            check(f"contador no menu (por avaliar = {badge})", badge is not None)
+
+            await p.goto(BASE + "/momentos", wait=3)
+            rows = await p.js("document.querySelectorAll('main tbody tr').length")
+            check(f"lista de momentos ({rows} linhas)", rows and rows > 0)
+            check("hora relativa ('há …' / 'agora')", await p.js("/há |agora/.test(document.querySelector('main tbody').innerText)"))
+            await p.shot("2-momentos.png")
+
+            async def open_first():
+                await p.js("[...document.querySelectorAll('main tbody button')].find(b => b.innerText.includes('Ver')).click()")
+                await asyncio.sleep(1.5)
+                return await p.js("document.querySelector('dialog.player').open")
+
+            check("Ver abre a janela do vídeo", await open_first())
+            check("a janela tem o vídeo", await p.js("!!document.querySelector('dialog.player video')"))
+            await p.shot("3-janela-video.png")
+
+            await p.key("Escape", "Escape", 27)
+            await asyncio.sleep(0.6)
+            check("Esc fecha a janela", not await p.js("document.querySelector('dialog.player').open"))
+            check("vídeo removido ao fechar (parou de tocar)", not await p.js("!!document.querySelector('dialog.player video')"))
+
+            await open_first()
+            await p.js("[...document.querySelectorAll('dialog.player button')].find(b => b.innerText.includes('Fechar')).click()")
+            await asyncio.sleep(0.6)
+            check("botão ✕ Fechar fecha a janela", not await p.js("document.querySelector('dialog.player').open"))
+
+            await open_first()
+            await p.click_at(8, 8)  # backdrop corner
+            await asyncio.sleep(0.6)
+            check("clique fora da janela fecha-a", not await p.js("document.querySelector('dialog.player').open"))
+
+            await open_first()
+            await p.click_at(700, 500)  # inside the video area
+            await asyncio.sleep(0.6)
+            check("clique dentro da janela NÃO a fecha", await p.js("document.querySelector('dialog.player').open"))
+            await p.key("Escape", "Escape", 27)
+            await asyncio.sleep(0.5)
+
+            await open_first()
+            await p.js("[...document.querySelectorAll('dialog.player button')].find(b => b.innerText.includes('pico')).click()")
+            await asyncio.sleep(1.5)
+            t = await p.js("document.querySelector('dialog.player video').currentTime")
+            check(f"'Ir para o pico' salta para ~35 s (está em {t:.1f} s)", t is not None and 33 <= t <= 40)
+            await p.key("Escape", "Escape", 27)
+            await asyncio.sleep(0.5)
+
+            # live update: a moment created while the page is open must appear on its own
+            before = await p.js("document.querySelectorAll('main tbody tr').length")
+            subprocess.run(["docker", "compose", "exec", "-T", "detector", "python", "-c", INSERT_TEST_MOMENT],
+                           cwd=str(pathlib.Path(__file__).resolve().parent.parent), check=True, capture_output=True)
+            await asyncio.sleep(4)
+            after = await p.js("document.querySelectorAll('main tbody tr').length")
+            fresh = await p.js("document.querySelector('main tbody tr.fresh')?.innerText.includes('Novo') ?? false")
+            check(f"momento novo aparece sozinho, sem refresh ({before} → {after} linhas)", after == before + 1)
+            check("momento novo marcado 'Novo'", fresh)
+            await p.shot("5-novo-momento.png")
+            subprocess.run(["docker", "compose", "exec", "-T", "detector", "python", "-c", DELETE_TEST_MOMENT],
+                           cwd=str(pathlib.Path(__file__).resolve().parent.parent), check=True, capture_output=True)
+
+            await p.send("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=2, mobile=True)
+            await p.goto(BASE + "/momentos", wait=2.5)
+            overflow = await p.js("document.documentElement.scrollWidth > window.innerWidth + 1")
+            visible = await p.js("""(() => { const b = [...document.querySelectorAll('main tbody button')].find(b => b.innerText.includes('Ver'));
+              const r = b.getBoundingClientRect(); return r.right <= window.innerWidth && r.left >= 0; })()""")
+            check("telemóvel: botão Ver visível sem deslizar a tabela", visible)
+            check("ecrã de telemóvel sem scroll horizontal da página", not overflow)
+            await p.shot("4-momentos-telemovel.png")
+    finally:
+        chrome.terminate()
+    print(f"\n{sum(ok for _, ok in results)}/{len(results)} verificações OK; capturas em {OUT}")
+
+
+asyncio.run(main())

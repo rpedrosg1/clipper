@@ -190,3 +190,41 @@ dialog menu { display: flex; justify-content: flex-end; gap: 0.5rem; margin: 0.5
 .kv dd { margin: 0; }
 
 .login { max-width: 22rem; margin: 14vh auto 0; padding: 0 1.25rem; display: grid; gap: 1rem; }
+
+/* ---- moments: menu badge, signal bars, new rows, video player ---- */
+.badge {
+  display: inline-block; min-width: 1.3rem; padding: 0 0.35rem; margin-left: 0.35rem;
+  border-radius: 99px; background: var(--live); color: #fff;
+  font-size: 0.75rem; font-weight: 600; line-height: 1.3rem; text-align: center;
+}
+.sig { display: grid; grid-template-columns: 4.5rem 6rem; align-items: center; gap: 0.4rem; font-size: 0.85rem; color: var(--muted); }
+.sig-meter { height: 0.4rem; }
+tr.fresh > td { background: color-mix(in srgb, var(--live) 7%, transparent); }
+a.btn { display: inline-block; text-decoration: none; }
+.btn.danger[aria-pressed="true"] { background: var(--danger); color: #fff; }
+.spacer { flex: 1; }
+
+dialog.player { width: min(60rem, 94vw); padding: 1rem 1.25rem; display: grid; gap: 0.75rem; }
+dialog.player:not([open]) { display: none; }
+.player-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 1rem; }
+.player-video { width: 100%; max-height: 70vh; background: #000; border-radius: var(--radius); display: block; }
+.player-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+@media (max-width: 40rem) {
+  dialog.player { padding: 0.75rem; }
+  .sig { grid-template-columns: 4rem 4rem; }
+}
+
+/* moments as cards on narrow screens: actions stay visible without sideways scrolling */
+@media (max-width: 40rem) {
+  .moments-table thead { display: none; }
+  .moments-table, .moments-table tbody { display: block; }
+  .moments-table tr {
+    display: grid; grid-template-columns: 1fr auto; gap: 0.35rem 0.75rem; align-items: center;
+    padding: 0.75rem 0; border-bottom: 1px solid var(--line);
+  }
+  .moments-table td { display: block; padding: 0; border: 0; }
+  .moments-table td.m-score { text-align: right; }
+  .moments-table td.m-signals { display: none; }
+  .moments-table td.m-video, .moments-table td.m-rate { align-self: end; }
+  .moments-table td.m-rate { text-align: right; }
+}

@@ -2,6 +2,8 @@ import { Component, OnDestroy, OnInit, inject } from '@angular/core';
 import { Router, RouterLink, RouterLinkActive, RouterOutlet } from '@angular/router';
 import { Auth } from './auth';
 import { Events } from './events';
+import { MomentsState } from './moments-state';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 
 @Component({
   selector: 'app-shell',
@@ -14,7 +16,12 @@ import { Events } from './events';
           <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">Visão geral</a>
           <a routerLink="/streamers" routerLinkActive="active">Streamers</a>
           <a routerLink="/diretos" routerLinkActive="active">Diretos</a>
-          <a routerLink="/momentos" routerLinkActive="active">Momentos</a>
+          <a routerLink="/momentos" routerLinkActive="active">
+            Momentos
+            @if (moments.unrated() > 0) {
+              <span class="badge" [attr.aria-label]="moments.unrated() + ' por avaliar'">{{ moments.unrated() }}</span>
+            }
+          </a>
           <a routerLink="/integracoes" routerLinkActive="active">Integrações</a>
           <a routerLink="/saude" routerLinkActive="active">Saúde do sistema</a>
         </nav>
@@ -34,10 +41,18 @@ import { Events } from './events';
 export class Shell implements OnInit, OnDestroy {
   protected auth = inject(Auth);
   protected events = inject(Events);
+  protected moments = inject(MomentsState);
   private router = inject(Router);
+
+  constructor() {
+    this.events.stream.pipe(takeUntilDestroyed()).subscribe((e) => {
+      if (e.type === 'event.detected' || e.type === 'events.reconnected') void this.moments.refresh();
+    });
+  }
 
   ngOnInit(): void {
     this.events.connect();
+    void this.moments.refresh();
   }
 
   ngOnDestroy(): void {

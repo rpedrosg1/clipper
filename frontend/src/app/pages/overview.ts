@@ -3,8 +3,15 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { Api } from '../api';
 import { Events } from '../events';
-import { AuditEntry, Overview as OverviewData } from '../models';
+import { AuditEntry, Moment, Overview as OverviewData } from '../models';
 import { PLATFORM_LABEL, RECORDING_LABEL, errorMessage, formatDuration, formatRelative } from '../util';
+
+const MOMENT_TYPE: Record<string, string> = {
+  combined: 'vários sinais',
+  audio_spike: 'pico de áudio',
+  chat_spike: 'pico de chat',
+  reaction: 'reações no chat',
+};
 
 const FIELD_LABEL: Record<string, string> = {
   monitoring_enabled: 'monitorização',
@@ -63,6 +70,22 @@ const FIELD_LABEL: Record<string, string> = {
       </ul>
     }
 
+    <h2>Momentos recentes</h2>
+    <ul class="feed">
+      @for (m of moments(); track m.id) {
+        <li>
+          <time [attr.datetime]="m.event_at">{{ relative(m.event_at) }}</time>
+          <span>
+            <b>{{ m.username }}</b> · {{ momentType(m.event_type) }} · {{ pct(m.engagement) }}
+            @if (m.rating === 'good') { · 👍 } @else if (m.rating === 'bad') { · 👎 }
+          </span>
+        </li>
+      } @empty {
+        <li class="muted">Ainda sem momentos. Aparecem quando um direto gravado tem um pico de chat, reações ou som.</li>
+      }
+    </ul>
+    <p><a routerLink="/momentos">Ver e avaliar todos os momentos ›</a></p>
+
     <h2>Atividade recente</h2>
     <ul class="feed">
       @for (a of activity(); track a.id) {
@@ -83,6 +106,7 @@ export class Overview implements OnInit {
 
   protected data = signal<OverviewData | null>(null);
   protected activity = signal<AuditEntry[]>([]);
+  protected moments = signal<Moment[]>([]);
   protected error = signal<string | null>(null);
   protected recLabel = RECORDING_LABEL;
   protected loaded = signal(false);
@@ -106,7 +130,12 @@ export class Overview implements OnInit {
 
   async load(): Promise<void> {
     try {
-      const [overview, activity] = await Promise.all([this.api.overview(), this.api.audit(12)]);
+      const [overview, activity, moments] = await Promise.all([
+        this.api.overview(),
+        this.api.audit(12),
+        this.api.moments({ sort: 'recent' }),
+      ]);
+      this.moments.set(moments.slice(0, 5));
       this.skew = new Date(overview.server_time).getTime() - Date.now();
       this.data.set(overview);
       this.activity.set(activity);
@@ -119,6 +148,8 @@ export class Overview implements OnInit {
   }
 
   protected platform = (p: keyof typeof PLATFORM_LABEL) => PLATFORM_LABEL[p];
+  protected pct = (v: number) => `${Math.round(v * 100)}%`;
+  protected momentType = (t: string) => MOMENT_TYPE[t] ?? t;
   protected relative = (iso: string) => formatRelative(iso, this.now());
 
   protected elapsed(startedAt: string): string {
@@ -145,6 +176,17 @@ export class Overview implements OnInit {
       case 'discord.test': return d['ok'] ? 'Mensagem de teste enviada ao Discord' : 'Falha ao enviar mensagem de teste ao Discord';
       case 'simulation.set': return d['live'] ? 'Simulação: streamer posto em direto' : 'Simulação: streamer terminou o direto';
       case 'simulation.platform_mode': return `Simulação: plataforma em modo "${d['mode']}"`;
+      case 'recording.started': return 'Gravação iniciada';
+      case 'recording.stopped':
+        return d['reason'] === 'stream_ended' ? 'Gravação terminada (fim do direto)'
+          : d['reason'] === 'recording_disabled' ? 'Gravação parada (gravação desligada ou permissão retirada)'
+          : 'Gravação parada';
+      case 'recording.failed': return `A gravação falhou${d['error'] ? ': ' + d['error'] : ''}`;
+      case 'moment.rated':
+        return d['rating'] === 'good' ? 'Momento avaliado como bom' : d['rating'] === 'bad' ? 'Momento avaliado como mau' : 'Avaliação de momento removida';
+      case 'integration.twitch_chat.connect_started': return 'Ligação do chat da Twitch iniciada';
+      case 'integration.twitch_chat.connected': return `Chat da Twitch ligado${d['login'] ? ' (' + d['login'] + ')' : ''}`;
+      case 'integration.twitch_chat.disconnected': return 'Chat da Twitch desligado';
       default: return a.action;
     }
   }

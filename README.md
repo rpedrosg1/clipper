@@ -62,7 +62,7 @@ cd frontend && npm ci && npx ng serve                   # http://localhost:4200,
 
 Sem `REDIS_URL`, o dashboard só recebe eventos em tempo real de ações feitas pelo próprio processo da API. Com o worker separado, é preciso Redis (`redis-server`, `REDIS_URL=redis://localhost:6379/0`). A página carrega sempre os dados corretos ao abrir.
 
-Testes: `cd backend && .venv/bin/python -m pytest`.
+Testes: `cd backend && .venv/bin/python -m pytest`. Verificação da interface no browser (com a stack a correr e o Chrome instalado): `backend/.venv/bin/python tools/ui_check.py .env /tmp/ui-screens`.
 
 ## Arquitetura (Fase 3)
 
