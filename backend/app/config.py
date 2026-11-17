@@ -56,6 +56,8 @@ class Settings(BaseSettings):
     detection_weight_audio: float = 0.3
     detection_weight_emotes: float = 0.2
     detection_merge_gap_seconds: int = 30
+    moments_keep_days: int = 7                  # retention of moment videos
+    moments_max_total_gb: float = 10.0
     detection_chat_offset_seconds: int = 0      # chat reacts this many seconds after the video moment
 
     # YouTube Data API v3 (API key, public data; https://console.cloud.google.com)

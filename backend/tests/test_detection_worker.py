@@ -223,3 +223,35 @@ def test_chat_offset_shifts_which_chat_second_belongs_to_the_video(env):
     run(env.make(startup_lookback_seconds=600, chat=store, chat_offset_seconds=5).tick(T0 + timedelta(seconds=205)))
     evs = events(env.sf)
     assert len(evs) == 1 and evs[0].event_type == "combined"
+
+
+def _stored_event(env, minutes_ago, size, now):
+    import uuid as _uuid
+
+    path = env.root / "events" / f"{_uuid.uuid4()}.mp4"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"v" * size)
+    at = now - timedelta(minutes=minutes_ago)
+    with env.sf() as s:
+        e = DetectedEvent(streamer_id=env.ids.streamer, platform="twitch", event_at=at, window_start=at,
+                          window_end=at, event_type="audio_spike", signals={}, confidence=0.5, engagement=0.5,
+                          status="DETECTED", footage_path=str(path))
+        s.add(e)
+        s.commit()
+        return e.id, path
+
+
+def test_footage_retention_by_age_then_by_total_size(env):
+    now = T0 + timedelta(days=10)
+    old_id, old = _stored_event(env, minutes_ago=8 * 24 * 60, size=100, now=now)  # older than 7 days
+    a_id, a = _stored_event(env, minutes_ago=300, size=400, now=now)
+    b_id, b = _stored_event(env, minutes_ago=200, size=400, now=now)
+    c_id, c = _stored_event(env, minutes_ago=100, size=400, now=now)
+    w = env.make(footage_keep_days=7, footage_max_bytes=900)
+    run(w.prune_footage(now))
+    assert not old.exists() and not a.exists()  # too old; then oldest until <= 900 bytes
+    assert b.exists() and c.exists()
+    with env.sf() as s:
+        gone = s.get(DetectedEvent, a_id)
+        assert gone.footage_path is None and "retenção" in gone.error
+        assert s.get(DetectedEvent, c_id).footage_path == str(c)

@@ -62,6 +62,8 @@ class DetectionWorker:
         startup_lookback_seconds: int = 60,
         chat: ChatStore | None = None,
         chat_offset_seconds: int = 0,
+        footage_keep_days: int = 7,
+        footage_max_bytes: int = 10 * 1024**3,
     ):
         self._sf = session_factory
         self._events_dir = Path(media_root) / "events"
@@ -75,6 +77,9 @@ class DetectionWorker:
         self._tracks: dict[uuid.UUID, _Track] = {}
         self._chat = chat
         self._chat_offset = timedelta(seconds=chat_offset_seconds)
+        self._footage_keep = timedelta(days=footage_keep_days)
+        self._footage_max = footage_max_bytes
+        self._last_prune: datetime | None = None
 
     async def tick(self, now: datetime) -> None:
         with self._sf() as s:
@@ -109,6 +114,33 @@ class DetectionWorker:
 
         for lid in [lid for lid in self._tracks if lid not in info]:  # recording/livestream deleted
             del self._tracks[lid]
+
+        if self._last_prune is None or now - self._last_prune >= timedelta(minutes=1):
+            await self.prune_footage(now)
+            self._last_prune = now
+
+    async def prune_footage(self, now: datetime) -> None:
+        """Retention for moment videos: drop those older than the limit, then the oldest while over the cap.
+
+        The DetectedEvent stays (with the reason); only the video file goes.
+        """
+        with self._sf() as s:
+            rows = s.scalars(
+                select(DetectedEvent).where(DetectedEvent.footage_path.is_not(None)).order_by(DetectedEvent.event_at)
+            ).all()
+            sizes = {e.id: (Path(e.footage_path).stat().st_size if Path(e.footage_path).is_file() else 0) for e in rows}
+            total = sum(sizes.values())
+            for e in rows:
+                too_old = e.event_at < now - self._footage_keep
+                if not too_old and total <= self._footage_max:
+                    continue
+                Path(e.footage_path).unlink(missing_ok=True)
+                total -= sizes[e.id]
+                reason = "mais antigo que o limite" if too_old else "limite de espaço atingido"
+                e.footage_path = None
+                e.error = f"Vídeo apagado pela política de retenção ({reason})"
+                log.info("moment footage pruned", extra={"event": str(e.id), "reason": reason})
+            s.commit()
 
     async def _process(self, track: _Track, active: bool) -> list[Moment]:
         segs = list_segments(track.directory)

@@ -36,7 +36,7 @@ O utilizador escreve em português (PT-PT): responder em português.
 ## Stack e comandos
 Backend FastAPI + SQLAlchemy 2 + Alembic (`backend/`), worker separado (`python -m app.worker`), Redis pub/sub + SSE, frontend Angular 22 (`frontend/`), Docker Compose.
 Ver `README.md` para arrancar. Resumo:
-- Testes: `cd backend && pytest` (SQLite) ou `TEST_DATABASE_URL=postgresql+psycopg://... pytest`.
+- Testes: `cd backend && .venv/bin/python -m pytest` (venv do projeto; o python3 do sistema mudou com o macOS) (SQLite) ou `TEST_DATABASE_URL=postgresql+psycopg://... pytest`.
 - Migrações: `alembic upgrade head`.
 - API: `uvicorn --factory app.main:create_app --port 8000`; frontend: `cd frontend && npx ng serve`.
 

@@ -38,6 +38,8 @@ async def main() -> None:
         ),
         chat=ChatStore(f"{settings.media_dir}/chat"),
         chat_offset_seconds=settings.detection_chat_offset_seconds,
+        footage_keep_days=settings.moments_keep_days,
+        footage_max_bytes=int(settings.moments_max_total_gb * 1024**3),
         before_seconds=settings.detection_before_seconds,
         after_seconds=settings.detection_after_seconds,
     )

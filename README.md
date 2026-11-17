@@ -47,6 +47,7 @@ Abre http://localhost:8080. O serviço `api` aplica as migrações ao arrancar; 
 ```bash
 # Backend
 cd backend
+python3.12 -m venv .venv && source .venv/bin/activate   # ambiente isolado do projeto
 pip install -r requirements-dev.txt
 export SECRET_KEY=$(python3 -c "import secrets; print(secrets.token_urlsafe(48))")
 export ADMIN_PASSWORD=escolhe-uma-palavra-passe SIMULATION_ENABLED=true
@@ -61,7 +62,7 @@ cd frontend && npm ci && npx ng serve                   # http://localhost:4200,
 
 Sem `REDIS_URL`, o dashboard só recebe eventos em tempo real de ações feitas pelo próprio processo da API. Com o worker separado, é preciso Redis (`redis-server`, `REDIS_URL=redis://localhost:6379/0`). A página carrega sempre os dados corretos ao abrir.
 
-Testes: `cd backend && pytest`.
+Testes: `cd backend && .venv/bin/python -m pytest`.
 
 ## Arquitetura (Fase 3)
 

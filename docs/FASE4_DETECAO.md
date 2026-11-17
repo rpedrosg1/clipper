@@ -71,7 +71,11 @@ ficam protegidos da limpeza do buffer até o clip ser gerado.
     canais Twitch a ser gravados; conta mensagens, emotes e risos por segundo em `media/chat/`.
   - Detetor: `chat_rate` e `reaction_rate` (média de 3 s); sem dados de chat → sinal omitido.
     `DETECTION_CHAT_OFFSET_SECONDS` desloca o chat face ao vídeo (calibrar).
-  - [ ] Por verificar com a Twitch real: autorização completa, custo da subscrição (esperado 0),
-    leitura de um canal de terceiros com o token do utilizador.
-- [ ] Retenção dos vídeos de `media/events` (limite de espaço) — antes de ir para produção.
+  - Verificado com a Twitch real (2026-11-17): autorização completa (conta ligada, só `user:read:chat`),
+    leitura do chat de um canal de terceiros (omendigotv, 446 espectadores, ~7,5 mensagens/min) com
+    custo de subscrição 0; gravação real da Twitch a funcionar (1080p60).
+  - Primeira leitura de calibração: num stream de casino o áudio varia muito (desvio ~9,6 dB), por isso
+    só picos fortes contam; o chat calmo (0,2 msg/s) faz de uma rajada de ~3 msg/s um sinal forte.
+- [x] Retenção dos vídeos de `media/events`: 7 dias (`MOMENTS_KEEP_DAYS`) e 10 GB no total
+  (`MOMENTS_MAX_TOTAL_GB`), mais antigos primeiro; o evento fica, só o vídeo sai.
 - [ ] Calibração com diretos reais autorizados.
