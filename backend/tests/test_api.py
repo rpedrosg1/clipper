@@ -388,3 +388,19 @@ def test_moments_can_be_filtered_by_rating_and_summarised(client, session_factor
     s = client.get("/api/moments/summary").json()
     assert s["total"] == 3 and s["good"] == 1 and s["bad"] == 1 and s["unrated"] == 1
     assert s["avg_engagement_good"] == 0.8 and s["avg_engagement_bad"] == 0.35
+
+
+def test_integrations_show_twitch_chat_and_whether_it_is_connected(client, app, settings):
+    from app.config import Settings
+    from app.platforms.registry import build_adapters
+
+    app.state.adapters = build_adapters(None, Settings(**{**settings.model_dump(), "twitch_client_id": "cid",
+                                                         "twitch_client_secret": "sec"}))
+    app.state.twitch_user_auth = _FakeUserAuth()
+    twitch = {p["platform"]: p for p in client.get("/api/system/integrations").json()["platforms"]}["twitch"]
+    assert twitch["chat"] is True and twitch["chat_connected"] is False
+    client.post("/api/integrations/twitch-chat/connect")
+    client.post("/api/integrations/twitch-chat/poll")
+    client.post("/api/integrations/twitch-chat/poll")
+    twitch = {p["platform"]: p for p in client.get("/api/system/integrations").json()["platforms"]}["twitch"]
+    assert twitch["chat_connected"] is True

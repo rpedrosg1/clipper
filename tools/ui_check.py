@@ -133,6 +133,14 @@ async def main():
                   not await p.js("/\\b(recording|moment|integration)\\.[a-z_.]+/.test(document.querySelector('main').innerText)"))
             await p.shot("1-visao-geral.png")
 
+            await p.goto(BASE + "/integracoes")
+            chat_cell = await p.js("""[...document.querySelectorAll('main table tr')]
+              .find(r => r.innerText.startsWith('Twitch'))?.children[3]?.innerText.trim() ?? null""")
+            check(f"Integrações: chat da Twitch não aparece como indisponível ({chat_cell!r})",
+                  chat_cell in ("Ligado", "Por ligar"))
+            await p.shot("0-integracoes.png")
+            await p.goto(BASE + "/")
+
             badge = await p.js("document.querySelector('.nav .badge')?.innerText ?? null")
             check(f"contador no menu (por avaliar = {badge})", badge is not None)
 

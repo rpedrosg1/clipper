@@ -13,6 +13,7 @@ from app.platforms.simulated import PLATFORM_KEY
 from app.security import CurrentUser
 from app.chat.worker import HEARTBEAT_KEY as CHAT_HEARTBEAT_KEY
 from app.recording.manager import HEARTBEAT_KEY as RECORDER_HEARTBEAT_KEY
+from app.platforms.twitch_user import TwitchUserTokenStore
 from app.services.monitor import HEARTBEAT_KEY
 from app.services.sse import sse_stream
 
@@ -60,6 +61,9 @@ def overview(session: Session = Depends(get_session)):
 @router.get("/system/integrations")
 def integrations(request: Request):
     adapters = request.app.state.adapters
+    chat_connected = TwitchUserTokenStore(
+        request.app.state.session_factory, request.app.state.vault, request.app.state.twitch_user_auth
+    ).status().get("connected", False)
     return {
         "platforms": [
             {
@@ -68,6 +72,8 @@ def integrations(request: Request):
                 "recording": a.capabilities.recording,
                 "chat": a.capabilities.chat,
                 "note": a.capabilities.note,
+                # chat needs the user's own account connected (only Twitch today)
+                "chat_connected": chat_connected if name == "twitch" and a.capabilities.chat else None,
             }
             for name, a in adapters.items()
         ],

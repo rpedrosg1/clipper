@@ -69,6 +69,7 @@ export interface PlatformCaps {
   monitoring: boolean;
   recording: boolean;
   chat: boolean;
+  chat_connected: boolean | null;
   note: string | null;
 }
 

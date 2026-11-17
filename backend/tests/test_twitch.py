@@ -104,7 +104,7 @@ def test_live_user_has_details_and_absent_user_is_offline():
 def test_capabilities_are_honest():
     caps = TwitchAdapter("cid", "secret").capabilities
     assert caps.monitoring is True and caps.recording is True
-    assert caps.chat is False
+    assert caps.chat is True  # read via EventSub once a Twitch account is connected (Integrations)
 
 
 def test_token_is_reused_until_it_expires():

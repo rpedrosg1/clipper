@@ -25,7 +25,15 @@ import { PLATFORM_LABEL, errorMessage } from '../util';
               <td class="name">{{ label(p.platform) }}</td>
               <td>{{ p.monitoring ? 'Disponível' : 'Indisponível' }}</td>
               <td>{{ p.recording ? 'Disponível' : 'Indisponível' }}</td>
-              <td>{{ p.chat ? 'Disponível' : 'Indisponível' }}</td>
+              <td>
+                @if (!p.chat) {
+                  Indisponível
+                } @else if (p.chat_connected === false) {
+                  <span class="who"><span class="tally warn"></span>Por ligar</span>
+                } @else {
+                  <span class="who"><span class="tally ok"></span>Ligado</span>
+                }
+              </td>
               <td class="muted">{{ p.note || '—' }}</td>
             </tr>
           }
