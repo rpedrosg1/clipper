@@ -285,3 +285,15 @@ def test_heartbeat_reports_active_recordings_and_buffer_usage(env):
     assert hb["active"] == 1
     assert hb["buffer_bytes"] == 100
     assert hb["buffer_limit_bytes"] == 10**9
+
+
+def test_youtube_recording_uses_the_broadcast_id_from_the_monitor(env):
+    with env.sf() as s:
+        st = Streamer(platform="youtube", username="yt", stream_url="https://www.youtube.com/@yt",
+                      permission_status="GRANTED", recording_enabled=True, is_live=True)
+        s.add(st)
+        s.flush()
+        s.add(Livestream(streamer_id=st.id, started_at=T0, platform_stream_id="vid42"))
+        s.commit()
+    run(env.make(adapters={"youtube": REC}).tick(T0))
+    assert "https://www.youtube.com/watch?v=vid42" in env.handles[0].source

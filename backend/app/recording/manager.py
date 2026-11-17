@@ -262,7 +262,8 @@ class RecordingManager:
             self._progress.setdefault(lid, now)
             try:
                 handle = await self._start_process(
-                    source_argv(st.platform, st.stream_url, self._quality, self._streamlink, self._ffmpeg),
+                    source_argv(st.platform, st.stream_url, self._quality, self._streamlink, self._ffmpeg,
+                                stream_id=lv.platform_stream_id),
                     segmenter_argv(directory, self._segment_seconds, self._ffmpeg),
                     directory,
                 )

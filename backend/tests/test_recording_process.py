@@ -70,3 +70,14 @@ def test_source_failure_ends_the_process_and_keeps_the_error(tmp_path):
         await proc.stop()  # idempotent
 
     asyncio.run(scenario())
+
+
+def test_youtube_source_records_the_exact_broadcast():
+    argv = source_argv("youtube", "https://www.youtube.com/@alice", quality="best", stream_id="abc123")
+    assert argv[0] == "streamlink" and "--stdout" in argv
+    assert argv[-2:] == ["https://www.youtube.com/watch?v=abc123", "best"]
+
+
+def test_youtube_source_without_broadcast_id_uses_the_channel_live_page():
+    argv = source_argv("youtube", "https://www.youtube.com/@alice", quality="best")
+    assert argv[-2] == "https://www.youtube.com/@alice/live"

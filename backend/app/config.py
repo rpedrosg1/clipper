@@ -47,6 +47,11 @@ class Settings(BaseSettings):
     streamlink_path: str = "streamlink"
     ffmpeg_path: str = "ffmpeg"
 
+    # YouTube Data API v3 (API key, public data; https://console.cloud.google.com)
+    youtube_api_key: SecretStr | None = None
+    youtube_poll_seconds: int = 300              # quota: ~1 unit per channel per poll
+    youtube_daily_quota: int = 9000              # stay under Google's default 10,000 units/day
+
     # Twitch (app access token via client credentials; https://dev.twitch.tv/console)
     twitch_client_id: str | None = None
     twitch_client_secret: SecretStr | None = None

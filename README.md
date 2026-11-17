@@ -18,7 +18,8 @@ Plataforma pessoal para monitorizar streamers, detetar momentos e gerar clips ve
 | Funcionalidade | Estado | Quando |
 |---|---|---|
 | Monitorização real da **Twitch** | **Funciona** (API oficial Helix), com `TWITCH_CLIENT_ID`/`TWITCH_CLIENT_SECRET` no `.env`. Sem credenciais, a Twitch aparece como "Sem suporte ainda". Verificado com streamers reais. | Fase 3 ✔ |
-| Monitorização real de YouTube e Kick | **Não implementada.** Aparecem como "Sem suporte ainda". | Fase 3 |
+| Monitorização real do **YouTube** | **Funciona** (YouTube Data API v3, chave em `YOUTUBE_API_KEY`). Por causa da quota diária (10 000 unidades), cada canal é verificado a cada 5 min (`YOUTUBE_POLL_SECONDS`), e o fim de um direto pode demorar ~10 min a ser detetado. Verificado com canais reais. Gravação via Streamlink: acesso confirmado, gravação de um direto real por testar. | Fase 3 ✔ |
+| Monitorização real do Kick | **Não implementada.** Aparece como "Sem suporte ainda". | Fase 3 |
 | Gravação, *rolling buffer* | **Implementado.** Verificado ponta a ponta com a plataforma simulada (Docker). Na Twitch: o Streamlink acede aos streams a partir do Docker, mas **a gravação de um direto real ainda não foi testada** (falta um streamer que o autorize). | Fase 3 |
 | Deteção de momentos, clips, publicação (YouTube/TikTok) | Não implementado | Fases 4 a 6 |
 
@@ -62,7 +63,7 @@ Testes: `cd backend && pytest`.
 ```
 Angular ──REST + SSE──► nginx ──► FastAPI ──► PostgreSQL
                                      ▲  ▲
-                              Redis ─┘  ├── worker de monitorização ──► adapters (simulado | Twitch | Kick/YouTube: não suportado) ──► Discord
+                              Redis ─┘  ├── worker de monitorização ──► adapters (simulado | Twitch | YouTube | Kick: não suportado) ──► Discord
                                         └── gravador ──► streamlink | ffmpeg (segmentos) ──► media/buffer/<streamer>/  (rolling buffer)
 ```
 

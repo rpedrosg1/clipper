@@ -4,6 +4,7 @@ Sources:
 - twitch: Streamlink (https://streamlink.github.io/cli.html, v8.6): `--stdout` writes the stream to
   stdout; positional STREAM accepts fallbacks like "720p,480p,best". Ads are filtered by the Twitch
   plugin by default since 7.5.0, leaving a discontinuity where the ad was.
+- youtube: Streamlink with the broadcast's watch?v= URL (video id from the monitor).
 - simulated: ffmpeg test pattern + tone in real time (`-re`), for development without a real stream.
 
 Segmenter: ffmpeg segment muxer with `-strftime 1` (names expanded at segment creation) and TZ=UTC,
@@ -24,9 +25,14 @@ STOP_TIMEOUT = 10
 
 
 def source_argv(platform: str, stream_url: str, quality: str, streamlink: str = "streamlink",
-                ffmpeg: str = "ffmpeg") -> list[str]:
+                ffmpeg: str = "ffmpeg", stream_id: str | None = None) -> list[str]:
     if platform == "twitch":
         return [streamlink, "--stdout", "--loglevel", "warning", stream_url, quality]
+    if platform == "youtube":
+        # The exact broadcast (a channel can have several lives at once); Streamlink's youtube plugin
+        # accepted watch?v=, /@handle/live and /channel/<id>/live in a check on 2026-11-17.
+        url = f"https://www.youtube.com/watch?v={stream_id}" if stream_id else stream_url.rstrip("/") + "/live"
+        return [streamlink, "--stdout", "--loglevel", "warning", url, quality]
     if platform == "simulated":
         return [ffmpeg, "-hide_banner", "-loglevel", "error", "-re",
                 "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30",
