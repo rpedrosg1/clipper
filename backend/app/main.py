@@ -4,8 +4,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from app.config import Settings, get_settings
 from app.db import make_engine, make_session_factory
 from app.logging_setup import setup_logging
+from app.crypto import Vault
 from app.platforms.registry import build_adapters
-from app.routers import auth, streamers, system, moments
+from app.platforms.twitch_user import TwitchUserAuth
+from app.routers import auth, integrations, moments, streamers, system
 from app.security import Authenticator, FailureLimiter, csrf_guard
 from app.services.events import make_bus
 from app.services.notifier import DiscordNotifier
@@ -24,6 +26,12 @@ def create_app(settings: Settings | None = None, *, session_factory=None, bus=No
     app.state.bus = bus or make_bus(settings.redis_url)
     app.state.adapters = build_adapters(session_factory, settings)
     app.state.notifier = DiscordNotifier(settings.discord_webhook_url)
+    app.state.vault = Vault(settings.secret_key)
+    app.state.twitch_user_auth = (
+        TwitchUserAuth(settings.twitch_client_id, settings.twitch_client_secret.get_secret_value())
+        if settings.twitch_client_id and settings.twitch_client_secret
+        else None
+    )
     app.state.authenticator = Authenticator(settings)
     app.state.login_limiter = FailureLimiter(limit=5, window=60)
 
@@ -44,4 +52,5 @@ def create_app(settings: Settings | None = None, *, session_factory=None, bus=No
     app.include_router(streamers.router)
     app.include_router(system.router)
     app.include_router(moments.router)
+    app.include_router(integrations.router)
     return app

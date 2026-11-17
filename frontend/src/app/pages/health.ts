@@ -65,6 +65,26 @@ const STATUS_TONE: Record<string, string> = { ok: 'ok', idle: '', error: 'bad', 
           }
         </dd>
 
+        <dt>Chat da Twitch</dt>
+        <dd>
+          @if (!h.chat.running) {
+            <span class="who"><span class="tally bad"></span>Leitor parado</span>
+            <div class="muted">Arranca com <code>python -m app.chat</code> ou <code>docker compose up chat</code>.</div>
+          } @else if (!h.chat.account) {
+            <span class="who"><span class="tally warn"></span>Por ligar</span>
+            <div class="muted">Liga uma conta em Integrações › Chat da Twitch.</div>
+          } @else {
+            <span class="who"><span class="tally" [class.ok]="h.chat.connected"></span>
+              {{ h.chat.connected ? 'A ler' : 'Em espera' }}
+              <span class="muted">· conta {{ h.chat.account }} · {{ h.chat.channels }} canais</span>
+            </span>
+            <div class="muted">Só lê o chat de canais da Twitch que estão a ser gravados.</div>
+          }
+          @if (h.chat.last_error) {
+            <div class="muted">{{ h.chat.last_error }}</div>
+          }
+        </dd>
+
         <dt>Buffer</dt>
         <dd>
           <div class="meter" [class.hot]="bufferPercent(h) > 85" role="img" [attr.aria-label]="bufferPercent(h) + '% do limite'">

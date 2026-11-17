@@ -1,7 +1,7 @@
 """Cheap, signal-based moment detection (Phase 4, step 1). Pure logic, no I/O.
 
 One sample per second per streamer: {signal_name: value}, e.g. chat messages per second,
-audio loudness (dB), share of emotes. Each signal is compared with the streamer's own
+audio loudness (dB), emotes + laughs per second. Each signal is compared with the streamer's own
 baseline (exponentially weighted mean/variance) and turned into a 0..1 score. The weighted
 average of the available signals is the engagement; agreement between signals is the confidence.
 Candidate seconds close together form one moment, reported once its window has closed.
@@ -11,7 +11,7 @@ import math
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
-EVENT_TYPE = {"chat_rate": "chat_spike", "audio_loudness": "audio_spike", "emote_ratio": "reaction"}
+EVENT_TYPE = {"chat_rate": "chat_spike", "audio_loudness": "audio_spike", "reaction_rate": "reaction"}
 
 
 class Baseline:
@@ -47,7 +47,7 @@ class Baseline:
 
 @dataclass(frozen=True)
 class DetectorConfig:
-    weights: dict = field(default_factory=lambda: {"chat_rate": 0.5, "audio_loudness": 0.3, "emote_ratio": 0.2})
+    weights: dict = field(default_factory=lambda: {"chat_rate": 0.5, "audio_loudness": 0.3, "reaction_rate": 0.2})
     z_low: float = 2.0  # below this, a signal scores 0
     z_high: float = 6.0  # at or above this, a signal scores 1
     active_score: float = 0.25  # a signal "agrees" when its score is above this
@@ -55,7 +55,7 @@ class DetectorConfig:
     merge_gap_seconds: int = 30  # candidates closer than this are the same moment
     half_life_seconds: float = 300
     warmup_samples: int = 60
-    min_std: dict = field(default_factory=lambda: {"chat_rate": 0.5, "audio_loudness": 0.5, "emote_ratio": 0.02})
+    min_std: dict = field(default_factory=lambda: {"chat_rate": 0.5, "audio_loudness": 0.5, "reaction_rate": 0.5})
 
 
 @dataclass(frozen=True)

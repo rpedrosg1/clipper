@@ -171,3 +171,55 @@ def test_segment_loudness_measures_each_second(tmp_path):
     assert 4 <= len(values) <= 6
     assert values[2] > values[0] + 15  # the loud second stands out
     assert all(-120 <= v <= 0 for v in values)
+
+
+def _chat_rows(seconds, spike_at=(), base=4):
+    from app.chat.store import ChatStore  # noqa: F401  (rows only)
+
+    rows = []
+    for i in seconds:
+        hype = i in spike_at
+        rows.append((T0 + timedelta(seconds=i), {"m": 40 if hype else base + (i % 3), "e": 25 if hype else 1,
+                                                 "l": 20 if hype else 0}))
+    return rows
+
+
+def test_chat_and_audio_together_make_a_combined_moment(env):
+    from app.chat.store import ChatStore
+
+    store = ChatStore(env.root / "chat")
+    store.write(str(env.ids.streamer), _chat_rows(range(0, 200), spike_at=range(121, 127)))
+    for i in range(20):
+        write_segment(env.buf, T0 + timedelta(seconds=SEG * i))
+    env.loud.add(segment_name(T0 + timedelta(seconds=120)))
+    run(env.make(startup_lookback_seconds=600, chat=store).tick(T0 + timedelta(seconds=205)))
+    evs = events(env.sf)
+    assert len(evs) == 1
+    assert evs[0].event_type == "combined"
+    assert {"chat_rate", "reaction_rate", "audio_loudness"} <= set(evs[0].signals)
+
+
+def test_loud_noise_with_a_quiet_chat_is_not_a_moment(env):
+    from app.chat.store import ChatStore
+
+    store = ChatStore(env.root / "chat")
+    store.write(str(env.ids.streamer), _chat_rows(range(0, 200)))  # chat connected, nothing happens
+    for i in range(20):
+        write_segment(env.buf, T0 + timedelta(seconds=SEG * i))
+    env.loud.add(segment_name(T0 + timedelta(seconds=120)))
+    run(env.make(startup_lookback_seconds=600, chat=store).tick(T0 + timedelta(seconds=205)))
+    assert events(env.sf) == []
+
+
+def test_chat_offset_shifts_which_chat_second_belongs_to_the_video(env):
+    from app.chat.store import ChatStore
+
+    store = ChatStore(env.root / "chat")
+    # chat reacts 5 s after the loud video moment (+122..124 s)
+    store.write(str(env.ids.streamer), _chat_rows(range(0, 200), spike_at=range(126, 132)))
+    for i in range(20):
+        write_segment(env.buf, T0 + timedelta(seconds=SEG * i))
+    env.loud.add(segment_name(T0 + timedelta(seconds=120)))
+    run(env.make(startup_lookback_seconds=600, chat=store, chat_offset_seconds=5).tick(T0 + timedelta(seconds=205)))
+    evs = events(env.sf)
+    assert len(evs) == 1 and evs[0].event_type == "combined"

@@ -9,6 +9,7 @@ import logging
 import signal
 from datetime import datetime, timezone
 
+from app.chat.store import ChatStore
 from app.config import get_settings
 from app.db import make_engine, make_session_factory
 from app.detection.scoring import DetectorConfig
@@ -30,11 +31,13 @@ async def main() -> None:
             weights={
                 "chat_rate": settings.detection_weight_chat,
                 "audio_loudness": settings.detection_weight_audio,
-                "emote_ratio": settings.detection_weight_emotes,
+                "reaction_rate": settings.detection_weight_emotes,
             },
             engagement_threshold=settings.detection_engagement_threshold,
             merge_gap_seconds=settings.detection_merge_gap_seconds,
         ),
+        chat=ChatStore(f"{settings.media_dir}/chat"),
+        chat_offset_seconds=settings.detection_chat_offset_seconds,
         before_seconds=settings.detection_before_seconds,
         after_seconds=settings.detection_after_seconds,
     )

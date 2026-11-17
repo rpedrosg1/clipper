@@ -61,6 +61,17 @@ ficam protegidos da limpeza do buffer até o clip ser gerado.
 - [x] API `/api/moments` (filtro, ordenação por pontuação) e `/api/moments/{id}/footage` (só serve
   ficheiros dentro da pasta media); página "Momentos" no dashboard com vídeo.
 - [x] Fonte simulada com rajada de som de 3 s a cada 3 min, para demonstrar a deteção.
-- [ ] Passo 3: chat da Twitch (precisa de autorização Device Code Flow do utilizador).
+- [x] Passo 3 (código): chat da Twitch.
+  - Ligação em Integrações › Chat da Twitch (Device Code Flow, `user:read:chat`); token cifrado
+    (Fernet, chave derivada do SECRET_KEY) na tabela `integration_credentials` (migração 0004),
+    renovado sozinho; renovação recusada → "volta a ligar".
+  - Testado na prática (2026-11-17): o pedido de token sem client_secret responde
+    "authorization_pending"; a Twitch responde "slow_down" se se perguntar depressa demais.
+  - Leitor `python -m app.chat` (serviço `chat`): EventSub WebSocket, `channel.chat.message` v1 só para
+    canais Twitch a ser gravados; conta mensagens, emotes e risos por segundo em `media/chat/`.
+  - Detetor: `chat_rate` e `reaction_rate` (média de 3 s); sem dados de chat → sinal omitido.
+    `DETECTION_CHAT_OFFSET_SECONDS` desloca o chat face ao vídeo (calibrar).
+  - [ ] Por verificar com a Twitch real: autorização completa, custo da subscrição (esperado 0),
+    leitura de um canal de terceiros com o token do utilizador.
 - [ ] Retenção dos vídeos de `media/events` (limite de espaço) — antes de ir para produção.
 - [ ] Calibração com diretos reais autorizados.

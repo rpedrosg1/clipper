@@ -10,3 +10,5 @@ PyJWT==2.15.0
 httpx==0.28.1
 redis==8.1.0
 streamlink==8.6.3
+cryptography==50.0.2
+websockets==17.4

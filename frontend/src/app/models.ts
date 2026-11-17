@@ -103,6 +103,13 @@ export interface Health {
     buffer_limit_bytes: number;
     buffer_seconds: number;
   };
+  chat: {
+    running: boolean;
+    connected: boolean;
+    account: string | null;
+    channels: number;
+    last_error: string | null;
+  };
   disk: { path: string; total_bytes: number; free_bytes: number; used_percent: number };
   simulation_enabled: boolean;
   simulation_mode: 'ok' | 'error' | 'rate_limited' | null;
@@ -129,4 +136,25 @@ export interface Moment {
   status: string;
   error: string | null;
   has_footage: boolean;
+}
+
+export interface TwitchChatStatus {
+  available: boolean;
+  connected: boolean;
+  login?: string;
+  needs_reconnect?: boolean;
+}
+
+export interface TwitchChatStart {
+  user_code: string;
+  verification_uri: string;
+  interval: number;
+  expires_in: number;
+}
+
+export interface TwitchChatPoll {
+  status: 'pending' | 'slow_down' | 'connected' | 'failed' | 'expired' | 'not_started';
+  login?: string;
+  error?: string;
+  interval?: number;
 }

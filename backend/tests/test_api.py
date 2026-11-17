@@ -291,3 +291,73 @@ def test_moment_footage_is_served_only_from_the_media_folder(client, session_fac
 
 def test_moments_require_login(anon_client):
     assert anon_client.get("/api/moments").status_code == 401
+
+
+# --- Twitch chat connection (Device Code Flow) ---------------------------------
+
+
+class _FakeUserAuth:
+    def __init__(self):
+        from app.platforms.twitch_user import DeviceStart, PollResult
+
+        self.start = DeviceStart("dc-secret", "ABCD1234", "https://www.twitch.tv/activate?device-code=ABCD1234", 5, 1800)
+        self.results = [PollResult("pending"),
+                        PollResult("connected", tokens={"access_token": "at", "refresh_token": "rt", "expires_in": 14400},
+                                   login="eu", user_id="42", scopes=["user:read:chat"])]
+        self.polled_with = []
+
+    async def start_device(self):
+        return self.start
+
+    async def poll_device(self, device_code):
+        self.polled_with.append(device_code)
+        return self.results.pop(0)
+
+
+def test_twitch_chat_connect_flow(client, app):
+    fake = _FakeUserAuth()
+    app.state.twitch_user_auth = fake
+    assert client.get("/api/integrations/twitch-chat").json()["connected"] is False
+
+    r = client.post("/api/integrations/twitch-chat/connect").json()
+    assert r["user_code"] == "ABCD1234" and r["verification_uri"].startswith("https://www.twitch.tv/activate")
+    assert "device_code" not in r and "dc-secret" not in str(r)  # stays server-side
+
+    assert client.post("/api/integrations/twitch-chat/poll").json()["status"] == "pending"
+    done = client.post("/api/integrations/twitch-chat/poll").json()
+    assert done["status"] == "connected" and done["login"] == "eu"
+    assert fake.polled_with == ["dc-secret", "dc-secret"]
+
+    st = client.get("/api/integrations/twitch-chat").json()
+    assert st["connected"] is True and st["login"] == "eu"
+    assert "rt" not in str(st)
+
+    assert client.delete("/api/integrations/twitch-chat").status_code == 204
+    assert client.get("/api/integrations/twitch-chat").json()["connected"] is False
+
+
+def test_twitch_chat_needs_twitch_app_credentials(client, app):
+    app.state.twitch_user_auth = None
+    assert client.get("/api/integrations/twitch-chat").json()["available"] is False
+    assert client.post("/api/integrations/twitch-chat/connect").status_code == 409
+
+
+def test_poll_without_a_pending_connection_is_a_clear_answer(client, app):
+    app.state.twitch_user_auth = _FakeUserAuth()
+    assert client.post("/api/integrations/twitch-chat/poll").json()["status"] == "not_started"
+
+
+def test_health_reports_chat_reader(client, session_factory):
+    from datetime import datetime, timezone
+
+    from app.chat.worker import HEARTBEAT_KEY
+    from app.models import SystemConfiguration
+
+    assert client.get("/api/system/health").json()["chat"]["running"] is False
+    with session_factory() as s:
+        s.add(SystemConfiguration(key=HEARTBEAT_KEY, value={
+            "last_tick_at": datetime.now(timezone.utc).isoformat(), "connected": True, "account": "eu",
+            "channels": 3, "total_cost": 0, "last_error": None}))
+        s.commit()
+    c = client.get("/api/system/health").json()["chat"]
+    assert c["running"] is True and c["channels"] == 3 and c["account"] == "eu"

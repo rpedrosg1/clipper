@@ -1,6 +1,6 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, inject, signal } from '@angular/core';
 import { Api } from '../api';
-import { Integrations } from '../models';
+import { Integrations, TwitchChatStart, TwitchChatStatus } from '../models';
 import { PLATFORM_LABEL, errorMessage } from '../util';
 
 @Component({
@@ -33,6 +33,31 @@ import { PLATFORM_LABEL, errorMessage } from '../util';
       </table>
     </div>
 
+    <h2>Chat da Twitch</h2>
+    <p class="muted">
+      Para detetar momentos pelo chat, a Twitch exige autorização de uma conta tua (só leitura do chat, permissão
+      <code>user:read:chat</code>). O token fica cifrado na base de dados.
+    </p>
+    @if (chat(); as c) {
+      @if (!c.available) {
+        <div class="banner info">Configura primeiro <code>TWITCH_CLIENT_ID</code> e <code>TWITCH_CLIENT_SECRET</code> no <code>.env</code>.</div>
+      } @else if (c.connected) {
+        <p><span class="who"><span class="tally ok"></span>Ligado como <b>{{ c.login }}</b></span></p>
+        <button class="btn small danger" type="button" (click)="disconnectChat()">Desligar</button>
+      } @else if (device(); as dv) {
+        <div class="banner info" role="status">
+          Abre <a [href]="dv.verification_uri" target="_blank" rel="noopener noreferrer">twitch.tv/activate</a>
+          e confirma o código <b style="font-size:1.2em;letter-spacing:0.1em">{{ dv.user_code }}</b>. Esta página atualiza sozinha.
+        </div>
+        <button class="btn small" type="button" (click)="cancelChat()">Cancelar</button>
+      } @else {
+        @if (c.needs_reconnect) {
+          <div class="banner" role="alert">A autorização expirou ou foi revogada. Volta a ligar.</div>
+        }
+        <button class="btn primary" type="button" (click)="connectChat()">Ligar chat da Twitch</button>
+      }
+    }
+
     <h2>Discord</h2>
     @if (data(); as d) {
       @if (d.discord.configured) {
@@ -60,12 +85,20 @@ export class IntegrationsPage implements OnInit {
   protected testing = signal(false);
   protected result = signal<'ok' | 'error' | null>(null);
   protected resultError = signal('');
+  protected chat = signal<TwitchChatStatus | null>(null);
+  protected device = signal<TwitchChatStart | null>(null);
+  private pollTimer?: ReturnType<typeof setTimeout>;
+
+  constructor() {
+    inject(DestroyRef).onDestroy(() => clearTimeout(this.pollTimer));
+  }
 
   protected label = (p: keyof typeof PLATFORM_LABEL) => PLATFORM_LABEL[p];
 
   async ngOnInit(): Promise<void> {
     try {
       this.data.set(await this.api.integrations());
+      this.chat.set(await this.api.twitchChat());
     } catch (e) {
       this.error.set(errorMessage(e));
     }
@@ -82,6 +115,51 @@ export class IntegrationsPage implements OnInit {
       this.result.set('error');
     } finally {
       this.testing.set(false);
+    }
+  }
+
+  async connectChat(): Promise<void> {
+    try {
+      const start = await this.api.twitchChatConnect();
+      this.device.set(start);
+      window.open(start.verification_uri, '_blank', 'noopener');
+      this.schedulePoll(start.interval);
+    } catch (e) {
+      this.error.set(errorMessage(e));
+    }
+  }
+
+  private schedulePoll(seconds: number): void {
+    clearTimeout(this.pollTimer);
+    this.pollTimer = setTimeout(() => void this.pollChat(seconds), seconds * 1000);
+  }
+
+  private async pollChat(interval: number): Promise<void> {
+    try {
+      const r = await this.api.twitchChatPoll();
+      if (r.status === 'pending') return this.schedulePoll(interval);
+      if (r.status === 'slow_down') return this.schedulePoll(interval + 5);
+      this.device.set(null);
+      if (r.status === 'failed') this.error.set(`A Twitch recusou a autorização: ${r.error}`);
+      if (r.status === 'expired') this.error.set('O código expirou. Tenta outra vez.');
+      this.chat.set(await this.api.twitchChat());
+    } catch (e) {
+      this.device.set(null);
+      this.error.set(errorMessage(e));
+    }
+  }
+
+  cancelChat(): void {
+    clearTimeout(this.pollTimer);
+    this.device.set(null);
+  }
+
+  async disconnectChat(): Promise<void> {
+    try {
+      await this.api.twitchChatDisconnect();
+      this.chat.set(await this.api.twitchChat());
+    } catch (e) {
+      this.error.set(errorMessage(e));
     }
   }
 }

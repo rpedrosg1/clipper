@@ -14,7 +14,7 @@ const TYPE_LABEL: Record<string, string> = {
 const SIGNAL_LABEL: Record<string, string> = {
   audio_loudness: 'Áudio',
   chat_rate: 'Chat',
-  emote_ratio: 'Emotes',
+  reaction_rate: 'Reações (emotes e risos)',
 };
 const STATUS_LABEL: Record<string, string> = {
   DETECTED: 'Detetado',
@@ -29,8 +29,7 @@ const STATUS_LABEL: Record<string, string> = {
   template: `
     <h1>Momentos</h1>
     <p class="sub">
-      Momentos detetados automaticamente nos diretos gravados. Por agora só com o sinal de áudio;
-      o chat entra a seguir. Cada momento guarda ~{{ 55 }} s de vídeo (40 s antes, 15 s depois do pico).
+      Momentos detetados automaticamente nos diretos gravados. Usa o áudio e, nos canais da Twitch com o chat ligado (Integrações), o ritmo do chat e as reações. Cada momento guarda ~{{ 55 }} s de vídeo (40 s antes, 15 s depois do pico).
     </p>
 
     @if (error()) {

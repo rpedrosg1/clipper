@@ -5,7 +5,9 @@ while it is still being written), one sample per second is fed to that stream's 
 and each moment becomes a DetectedEvent. The clip window (before/after the peak) is copied out
 of the rolling buffer right away into <media>/events/<id>.mp4, so buffer pruning cannot lose it.
 
-Signals today: audio loudness. Chat joins in a later step (it needs a Twitch user token).
+Signals: audio loudness, and when the chat reader has data for that second (python -m app.chat):
+messages per second and reactions (emotes + laughs) per second, both smoothed over 3 seconds.
+`chat_offset_seconds` maps a video second to the chat second that reacts to it.
 """
 
 import asyncio
@@ -18,6 +20,7 @@ from typing import Callable
 
 from sqlalchemy import select
 
+from app.chat.store import ChatStore
 from app.detection.audio import segment_loudness
 from app.detection.scoring import DetectorConfig, Moment, MomentDetector, window_for
 from app.models import (
@@ -57,6 +60,8 @@ class DetectionWorker:
         before_seconds: int = 40,
         after_seconds: int = 15,
         startup_lookback_seconds: int = 60,
+        chat: ChatStore | None = None,
+        chat_offset_seconds: int = 0,
     ):
         self._sf = session_factory
         self._events_dir = Path(media_root) / "events"
@@ -68,6 +73,8 @@ class DetectionWorker:
         self._after = after_seconds
         self._lookback = timedelta(seconds=startup_lookback_seconds)
         self._tracks: dict[uuid.UUID, _Track] = {}
+        self._chat = chat
+        self._chat_offset = timedelta(seconds=chat_offset_seconds)
 
     async def tick(self, now: datetime) -> None:
         with self._sf() as s:
@@ -116,10 +123,28 @@ class DetectionWorker:
             except Exception:  # one unreadable segment must not stop detection
                 log.exception("audio measurement failed", extra={"segment": seg.path.name})
                 values = []
+            chat = self._chat_window(track, seg.start, len(values))
             for i, v in enumerate(values):
-                moments += track.detector.add(seg.start + timedelta(seconds=i), {"audio_loudness": v})
+                at = seg.start + timedelta(seconds=i)
+                moments += track.detector.add(at, {"audio_loudness": v, **self._chat_signals(chat, at)})
             track.last_start = seg.start
         return moments
+
+    def _chat_window(self, track: _Track, start: datetime, seconds: int) -> dict:
+        if self._chat is None or seconds == 0:
+            return {}
+        first = start + self._chat_offset - timedelta(seconds=1)
+        return self._chat.read(str(track.streamer_id), first, first + timedelta(seconds=seconds + 2))
+
+    def _chat_signals(self, chat: dict, at: datetime) -> dict:
+        center = at + self._chat_offset
+        if center not in chat:
+            return {}  # no chat data for this second: the signal is left out, not zero
+        near = [chat[t] for t in (center - timedelta(seconds=1), center, center + timedelta(seconds=1)) if t in chat]
+        return {
+            "chat_rate": sum(r.get("m", 0) for r in near) / len(near),
+            "reaction_rate": sum(r.get("e", 0) + r.get("l", 0) for r in near) / len(near),
+        }
 
     async def _save(self, livestream_id: uuid.UUID, track: _Track, m: Moment) -> None:
         start, end = window_for(m, self._before, self._after)

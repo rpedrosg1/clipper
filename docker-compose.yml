@@ -65,6 +65,12 @@ services:
     depends_on:
       api: { condition: service_healthy }
 
+  chat:
+    <<: *backend
+    command: python -m app.chat
+    depends_on:
+      api: { condition: service_healthy }
+
   web:
     build: ./frontend
     ports:

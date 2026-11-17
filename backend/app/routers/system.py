@@ -11,6 +11,7 @@ from app.deps import audit, get_session
 from app.models import ACTIVE_RECORDING, Livestream, Recording, Streamer, SystemConfiguration, utcnow
 from app.platforms.simulated import PLATFORM_KEY
 from app.security import CurrentUser
+from app.chat.worker import HEARTBEAT_KEY as CHAT_HEARTBEAT_KEY
 from app.recording.manager import HEARTBEAT_KEY as RECORDER_HEARTBEAT_KEY
 from app.services.monitor import HEARTBEAT_KEY
 from app.services.sse import sse_stream
@@ -123,6 +124,13 @@ async def health(request: Request, session: Session = Depends(get_session)):
         recorder.update(rec_hb.value)
         recorder["running"] = age < max(30, settings.recorder_interval_seconds * 6)
 
+    chat = {"running": False, "connected": False, "account": None, "channels": 0, "last_error": None}
+    chat_hb = session.get(SystemConfiguration, CHAT_HEARTBEAT_KEY)
+    if chat_hb:
+        age = (datetime.now(timezone.utc) - datetime.fromisoformat(chat_hb.value["last_tick_at"])).total_seconds()
+        chat.update(chat_hb.value)
+        chat["running"] = age < 60
+
     media = Path(settings.media_dir)
     media.mkdir(parents=True, exist_ok=True)
     usage = shutil.disk_usage(media)
@@ -136,7 +144,7 @@ async def health(request: Request, session: Session = Depends(get_session)):
     if settings.simulation_enabled:
         row = session.get(SystemConfiguration, PLATFORM_KEY)
         sim_mode = (row.value if row else {}).get("mode", "ok")
-    return {"database": database, "redis": redis, "monitor": monitor, "recorder": recorder, "disk": disk,
+    return {"database": database, "redis": redis, "monitor": monitor, "recorder": recorder, "chat": chat, "disk": disk,
             "simulation_enabled": settings.simulation_enabled, "simulation_mode": sim_mode}
 
 

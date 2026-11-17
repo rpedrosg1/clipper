@@ -11,6 +11,9 @@ import {
   Platform,
   Streamer,
   Moment,
+  TwitchChatPoll,
+  TwitchChatStart,
+  TwitchChatStatus,
 } from './models';
 
 export interface StreamerPatch {
@@ -52,6 +55,13 @@ export class Api {
     if (opts.streamerId) q.set('streamer_id', opts.streamerId);
     return firstValueFrom(this.http.get<Moment[]>(`/api/moments?${q}`));
   };
+
+  twitchChat = () => firstValueFrom(this.http.get<TwitchChatStatus>('/api/integrations/twitch-chat'));
+  twitchChatConnect = () =>
+    firstValueFrom(this.http.post<TwitchChatStart>('/api/integrations/twitch-chat/connect', {}));
+  twitchChatPoll = () =>
+    firstValueFrom(this.http.post<TwitchChatPoll>('/api/integrations/twitch-chat/poll', {}));
+  twitchChatDisconnect = () => firstValueFrom(this.http.delete<void>('/api/integrations/twitch-chat'));
 
   integrations = () => firstValueFrom(this.http.get<Integrations>('/api/system/integrations'));
   discordTest = () => firstValueFrom(this.http.post<{ ok: boolean }>('/api/system/discord/test', {}));
