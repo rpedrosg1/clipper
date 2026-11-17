@@ -47,6 +47,16 @@ class Settings(BaseSettings):
     streamlink_path: str = "streamlink"
     ffmpeg_path: str = "ffmpeg"
 
+    # Moment detection (python -m app.detector)
+    detection_interval_seconds: int = 5
+    detection_before_seconds: int = 40           # clip window before the peak
+    detection_after_seconds: int = 15            # clip window after the peak
+    detection_engagement_threshold: float = 0.45
+    detection_weight_chat: float = 0.5
+    detection_weight_audio: float = 0.3
+    detection_weight_emotes: float = 0.2
+    detection_merge_gap_seconds: int = 30
+
     # YouTube Data API v3 (API key, public data; https://console.cloud.google.com)
     youtube_api_key: SecretStr | None = None
     youtube_poll_seconds: int = 300              # quota: ~1 unit per channel per poll

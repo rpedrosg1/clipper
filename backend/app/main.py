@@ -5,7 +5,7 @@ from app.config import Settings, get_settings
 from app.db import make_engine, make_session_factory
 from app.logging_setup import setup_logging
 from app.platforms.registry import build_adapters
-from app.routers import auth, streamers, system
+from app.routers import auth, streamers, system, moments
 from app.security import Authenticator, FailureLimiter, csrf_guard
 from app.services.events import make_bus
 from app.services.notifier import DiscordNotifier
@@ -43,4 +43,5 @@ def create_app(settings: Settings | None = None, *, session_factory=None, bus=No
     app.include_router(auth.router)
     app.include_router(streamers.router)
     app.include_router(system.router)
+    app.include_router(moments.router)
     return app

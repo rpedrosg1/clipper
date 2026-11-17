@@ -1,0 +1,66 @@
+# Fase 4: deteção de momentos (desenho)
+
+Iniciada a 2026-11-17. Princípio da especificação: começar por sinais baratos, só depois IA.
+
+## Sinais (por ordem de implementação)
+
+1. **Áudio** (sem credenciais, a partir do rolling buffer): volume por segundo de cada segmento
+   (ffmpeg), comparado com a linha de base do próprio streamer (média/desvio móveis).
+   Picos súbitos = gritos, risos altos, explosões.
+2. **Chat da Twitch** (precisa de autorização do utilizador, ver abaixo): mensagens por segundo
+   face à linha de base do canal, proporção de emotes, palavras de riso ("KEKW", "LUL", "kkk", "lol"…),
+   mensagens repetidas.
+3. **Vídeo** (mais tarde): mudanças bruscas de cena (ffmpeg `scdet`).
+4. **IA contextual** (depois de haver uma base a funcionar): só nos melhores candidatos, para
+   descartar falsos positivos e escrever legendas.
+
+## Pontuação
+- Cada sinal dá um z-score face à linha de base do streamer → normalizado para 0..1.
+- `engagement = Σ peso_i × sinal_i`, pesos configuráveis (por defeito: chat 0.5, áudio 0.3, emotes 0.2).
+- `confidence` sobe quando há sinais concordantes (não basta um pico de áudio isolado).
+- Agrupamento: candidatos a menos de 30 s uns dos outros são o mesmo evento (fica o mais forte);
+  período de espera por streamer para não gerar vários clips do mesmo momento.
+- Calibração: o vídeo chega com alguns segundos de atraso face ao direto e o chat reage depois de
+  ver; o desfasamento é configurável.
+
+## Dados
+`DetectedEvent`: streamer, plataforma, direto, `event_at`, tipo, sinais (JSON), confidence,
+engagement, estado (`DETECTED` → `PROCESSING` → … na Fase 5). Os segmentos à volta de um evento
+ficam protegidos da limpeza do buffer até o clip ser gerado.
+
+## Chat da Twitch: o que a documentação oficial diz (2026-11-17)
+- Recomendado: EventSub `channel.chat.message` por WebSocket (`wss://eventsub.wss.twitch.tv/ws`).
+- WebSocket só aceita **token de utilizador** com `user:read:chat`; o token de app atual não serve.
+  Com token de app seria preciso o `channel:bot` de cada streamer (inviável sem autorização deles).
+- Obter o token sem redirect: **Device Code Flow** (`POST https://id.twitch.tv/oauth2/device`, o
+  utilizador confirma em twitch.tv/activate); access token 4 h, refresh token de uso único e expira
+  após 30 dias sem uso.
+- Limites: 100 canais em simultâneo por conta; 20 joins por 10 s; 3 ligações WebSocket e 300
+  subscrições por ligação; `max_total_cost` 10 (custo da subscrição de chat por confirmar).
+- Sem replay: mensagens perdidas durante uma religação perdem-se.
+- **Por confirmar empiricamente:** se um token de utilizador lê o chat de qualquer canal público
+  sem autorização do streamer; o custo da subscrição; carimbo temporal por mensagem (usar a hora
+  de receção / `metadata.message_timestamp`).
+- YouTube: `liveChatMessages` gasta quota; avaliar depois.
+
+## Ordem de trabalho
+1. Motor de pontuação e agrupamento (lógica pura, com testes) + modelo `DetectedEvent` + migração.
+2. Sinal de áudio a partir do buffer + worker de deteção.
+3. Autorização Twitch (Device Code Flow) + leitor de chat EventSub + sinal de chat.
+4. Dashboard: lista de momentos detetados, sinais e pontuação; proteção do buffer.
+5. Calibração com diretos reais (autorizados) e comparação com uma ferramenta pronta (Vizard/Opus).
+
+## Estado (2026-11-17)
+- [x] Passo 1: motor de pontuação e agrupamento (`app/detection/scoring.py`): linha de base EWMA por
+  streamer e por sinal (sem viés no aquecimento, picos não contaminam a base), pesos configuráveis
+  (`DETECTION_WEIGHT_*`), pesos renormalizados pelos sinais disponíveis, agrupamento por 30 s.
+  Modelo `DetectedEvent` + migração 0003.
+- [x] Passo 2: sinal de áudio (`app/detection/audio.py`, ffmpeg astats, 1 valor/s) e worker
+  `python -m app.detector` (serviço `detector`): mede cada segmento acabado uma vez, cria o evento e
+  copia logo a janela (40 s antes / 15 s depois) para `media/events/<id>.mp4`.
+- [x] API `/api/moments` (filtro, ordenação por pontuação) e `/api/moments/{id}/footage` (só serve
+  ficheiros dentro da pasta media); página "Momentos" no dashboard com vídeo.
+- [x] Fonte simulada com rajada de som de 3 s a cada 3 min, para demonstrar a deteção.
+- [ ] Passo 3: chat da Twitch (precisa de autorização Device Code Flow do utilizador).
+- [ ] Retenção dos vídeos de `media/events` (limite de espaço) — antes de ir para produção.
+- [ ] Calibração com diretos reais autorizados.

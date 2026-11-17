@@ -1,0 +1,173 @@
+"""Detection worker: buffer segments -> audio signal -> moments -> DetectedEvent + footage."""
+
+import asyncio
+import os
+import shutil
+import subprocess
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import select
+
+from app.detection.audio import segment_loudness
+from app.detection.scoring import DetectorConfig
+from app.detection.worker import DetectionWorker
+from app.models import DetectedEvent, Livestream, Recording, Streamer
+from app.recording.buffer import segment_name
+from app.services.events import LocalEventBus
+
+T0 = datetime(2026, 11, 17, 20, tzinfo=timezone.utc)
+SEG = 10
+
+
+def write_segment(d: Path, start: datetime) -> Path:
+    d.mkdir(parents=True, exist_ok=True)
+    p = d / segment_name(start)
+    p.write_bytes(b"x")
+    end = start + timedelta(seconds=SEG)
+    os.utime(p, (end.timestamp(), end.timestamp()))
+    return p
+
+
+@pytest.fixture
+def env(session_factory, tmp_path):
+    with session_factory() as s:
+        st = Streamer(platform="twitch", username="alice", stream_url="https://www.twitch.tv/alice",
+                      permission_status="GRANTED", recording_enabled=True, is_live=True)
+        s.add(st)
+        s.flush()
+        lv = Livestream(streamer_id=st.id, started_at=T0)
+        s.add(lv)
+        s.flush()
+        buf = tmp_path / "buffer" / str(st.id)
+        s.add(Recording(livestream_id=lv.id, streamer_id=st.id, status="RECORDING", quality="best",
+                        segment_dir=str(buf), started_at=T0, restarts=0))
+        s.commit()
+        ids = SimpleNamespace(streamer=st.id, livestream=lv.id)
+
+    loud_segments: set[str] = set()
+    extracted = []
+    measured = []
+
+    def loudness(path: Path) -> list[float]:
+        measured.append(path.name)
+        if path.name in loud_segments:
+            return [-30, -30, -8, -6, -8, -30, -30, -30, -30, -30]
+        return [-30 + (i % 3) * 0.5 for i in range(SEG)]
+
+    def extract(directory, start, end, out):
+        if getattr(extract, "fail", False):
+            raise RuntimeError("ffmpeg failed: boom")
+        extracted.append((start, end))
+        Path(out).parent.mkdir(parents=True, exist_ok=True)
+        Path(out).write_bytes(b"mp4")
+        return start, end
+
+    def make(**over):
+        kw = dict(media_root=tmp_path, bus=LocalEventBus(), loudness=loudness, extract=extract,
+                  config=DetectorConfig(warmup_samples=30), before_seconds=40, after_seconds=15)
+        kw.update(over)
+        return DetectionWorker(session_factory, **kw)
+
+    return SimpleNamespace(sf=session_factory, ids=ids, buf=tmp_path / "buffer" / str(ids.streamer),
+                           loud=loud_segments, extracted=extracted, measured=measured, extract=extract,
+                           make=make, root=tmp_path)
+
+
+def run(coro):
+    return asyncio.run(coro)
+
+
+def events(sf):
+    with sf() as s:
+        return s.scalars(select(DetectedEvent)).all()
+
+
+def test_loud_moment_becomes_a_detected_event_with_its_footage(env):
+    for i in range(20):  # 200 s of footage, loud bit inside segment 12 (at +122..124 s)
+        write_segment(env.buf, T0 + timedelta(seconds=SEG * i))
+    env.loud.add(segment_name(T0 + timedelta(seconds=120)))
+    w = env.make(startup_lookback_seconds=600)
+    run(w.tick(T0 + timedelta(seconds=205)))
+
+    evs = events(env.sf)
+    assert len(evs) == 1
+    e = evs[0]
+    assert e.event_at == T0 + timedelta(seconds=123)
+    assert e.event_type == "audio_spike"
+    assert e.platform == "twitch" and e.livestream_id == env.ids.livestream
+    assert (e.window_start, e.window_end) == (T0 + timedelta(seconds=83), T0 + timedelta(seconds=138))
+    assert e.status == "DETECTED"
+    assert e.footage_path and Path(e.footage_path).exists()
+    assert env.extracted == [(e.window_start, e.window_end)]
+    assert "audio_loudness" in e.signals
+
+
+def test_each_finished_segment_is_measured_once_and_the_live_one_is_skipped(env):
+    for i in range(3):
+        write_segment(env.buf, T0 + timedelta(seconds=SEG * i))
+    w = env.make()
+
+    async def scenario():
+        await w.tick(T0 + timedelta(seconds=30))
+        write_segment(env.buf, T0 + timedelta(seconds=30))
+        await w.tick(T0 + timedelta(seconds=40))
+
+    run(scenario())
+    # segment 3 (newest) is still being written; 0..2 measured exactly once
+    assert env.measured == [segment_name(T0 + timedelta(seconds=SEG * i)) for i in range(3)]
+
+
+def test_old_footage_from_before_the_worker_started_is_ignored(env):
+    for i in range(30):
+        write_segment(env.buf, T0 + timedelta(seconds=SEG * i))
+    run(env.make().tick(T0 + timedelta(seconds=300)))
+    assert len(env.measured) <= 6  # only the recent minute
+
+
+def test_failed_footage_copy_is_recorded_not_lost(env):
+    for i in range(20):
+        write_segment(env.buf, T0 + timedelta(seconds=SEG * i))
+    env.loud.add(segment_name(T0 + timedelta(seconds=120)))
+    env.extract.fail = True
+    run(env.make(startup_lookback_seconds=600).tick(T0 + timedelta(seconds=205)))
+    e = events(env.sf)[0]
+    assert e.status == "FAILED" and "boom" in e.error
+
+
+def test_pending_moment_is_saved_when_the_stream_ends(env):
+    for i in range(14):  # loud at +122 s, stream ends right after
+        write_segment(env.buf, T0 + timedelta(seconds=SEG * i))
+    env.loud.add(segment_name(T0 + timedelta(seconds=120)))
+    w = env.make(startup_lookback_seconds=600)
+
+    async def scenario():
+        await w.tick(T0 + timedelta(seconds=135))
+        assert events(env.sf) == []  # window still open
+        with env.sf() as s:
+            s.get(Livestream, env.ids.livestream).ended_at = T0 + timedelta(seconds=140)
+            s.get(Recording, s.scalars(select(Recording.id)).one()).status = "STOPPED"
+            s.commit()
+        await w.tick(T0 + timedelta(seconds=150))
+
+    run(scenario())
+    assert len(events(env.sf)) == 1
+
+
+@pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg not installed")
+def test_segment_loudness_measures_each_second(tmp_path):
+    p = tmp_path / "probe.ts"
+    subprocess.run(
+        ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y",
+         "-f", "lavfi", "-i", "sine=frequency=300:sample_rate=48000:duration=5",
+         "-f", "lavfi", "-i", "testsrc2=size=160x120:rate=25:duration=5",
+         "-af", "volume='if(between(t,2,3),1,0.05)':eval=frame",
+         "-c:v", "libx264", "-c:a", "aac", "-f", "mpegts", str(p)],
+        check=True,
+    )
+    values = segment_loudness(p)
+    assert 4 <= len(values) <= 6
+    assert values[2] > values[0] + 15  # the loud second stands out
+    assert all(-120 <= v <= 0 for v in values)

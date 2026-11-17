@@ -1,0 +1,158 @@
+"""Detection worker (Phase 4): reads finished buffer segments, measures signals, finds moments.
+
+Per recorded livestream: every finished segment is measured once (the newest one is skipped
+while it is still being written), one sample per second is fed to that stream's MomentDetector,
+and each moment becomes a DetectedEvent. The clip window (before/after the peak) is copied out
+of the rolling buffer right away into <media>/events/<id>.mp4, so buffer pruning cannot lose it.
+
+Signals today: audio loudness. Chat joins in a later step (it needs a Twitch user token).
+"""
+
+import asyncio
+import logging
+import uuid
+from dataclasses import dataclass, field
+from datetime import datetime, timedelta
+from pathlib import Path
+from typing import Callable
+
+from sqlalchemy import select
+
+from app.detection.audio import segment_loudness
+from app.detection.scoring import DetectorConfig, Moment, MomentDetector, window_for
+from app.models import (
+    ACTIVE_RECORDING,
+    DetectedEvent,
+    EventStatus,
+    Livestream,
+    Recording,
+    Streamer,
+)
+from app.recording.buffer import extract_window, list_segments
+
+log = logging.getLogger("clipper.detector")
+
+
+@dataclass
+class _Track:
+    detector: MomentDetector
+    directory: Path
+    streamer_id: uuid.UUID
+    platform: str
+    since: datetime  # ignore footage older than this
+    last_start: datetime | None = None
+    pending: list[Moment] = field(default_factory=list)
+
+
+class DetectionWorker:
+    def __init__(
+        self,
+        session_factory,
+        *,
+        media_root: Path,
+        bus,
+        config: DetectorConfig,
+        loudness: Callable[[Path], list[float]] = segment_loudness,
+        extract: Callable = extract_window,
+        before_seconds: int = 40,
+        after_seconds: int = 15,
+        startup_lookback_seconds: int = 60,
+    ):
+        self._sf = session_factory
+        self._events_dir = Path(media_root) / "events"
+        self._bus = bus
+        self._config = config
+        self._loudness = loudness
+        self._extract = extract
+        self._before = before_seconds
+        self._after = after_seconds
+        self._lookback = timedelta(seconds=startup_lookback_seconds)
+        self._tracks: dict[uuid.UUID, _Track] = {}
+
+    async def tick(self, now: datetime) -> None:
+        with self._sf() as s:
+            rows = s.execute(
+                select(Recording, Livestream, Streamer)
+                .join(Livestream, Recording.livestream_id == Livestream.id)
+                .join(Streamer, Recording.streamer_id == Streamer.id)
+                .where(Recording.status.in_(ACTIVE_RECORDING) | Recording.livestream_id.in_(list(self._tracks)))
+            ).all()
+            info = {
+                rec.livestream_id: (rec, lv, st, rec.status in ACTIVE_RECORDING and lv.ended_at is None)
+                for rec, lv, st in rows
+            }
+
+        for lid, (rec, lv, st, active) in info.items():
+            track = self._tracks.get(lid)
+            if track is None:
+                track = _Track(
+                    detector=MomentDetector(self._config),
+                    directory=Path(rec.segment_dir),
+                    streamer_id=st.id,
+                    platform=st.platform,
+                    since=max(rec.started_at, now - self._lookback),
+                )
+                self._tracks[lid] = track
+            moments = await self._process(track, active)
+            if not active:
+                moments += track.detector.flush()
+                del self._tracks[lid]
+            for m in moments:
+                await self._save(lid, track, m)
+
+        for lid in [lid for lid in self._tracks if lid not in info]:  # recording/livestream deleted
+            del self._tracks[lid]
+
+    async def _process(self, track: _Track, active: bool) -> list[Moment]:
+        segs = list_segments(track.directory)
+        if active and segs:
+            segs = segs[:-1]  # still being written
+        moments: list[Moment] = []
+        for seg in segs:
+            if seg.start < track.since or (track.last_start and seg.start <= track.last_start):
+                continue
+            try:
+                values = await asyncio.to_thread(self._loudness, seg.path)
+            except Exception:  # one unreadable segment must not stop detection
+                log.exception("audio measurement failed", extra={"segment": seg.path.name})
+                values = []
+            for i, v in enumerate(values):
+                moments += track.detector.add(seg.start + timedelta(seconds=i), {"audio_loudness": v})
+            track.last_start = seg.start
+        return moments
+
+    async def _save(self, livestream_id: uuid.UUID, track: _Track, m: Moment) -> None:
+        start, end = window_for(m, self._before, self._after)
+        event = DetectedEvent(
+            id=uuid.uuid4(),
+            streamer_id=track.streamer_id,
+            livestream_id=livestream_id,
+            platform=track.platform,
+            event_at=m.peak_at,
+            window_start=start,
+            window_end=end,
+            event_type=m.event_type,
+            signals=m.signals,
+            confidence=m.confidence,
+            engagement=m.engagement,
+            status=EventStatus.DETECTED.value,
+        )
+        out = self._events_dir / f"{event.id}.mp4"
+        try:
+            await asyncio.to_thread(self._extract, track.directory, start, end, out)
+            event.footage_path = str(out)
+        except Exception as exc:
+            event.status = EventStatus.FAILED.value
+            event.error = f"{type(exc).__name__}: {exc}"[:500]
+            log.error("footage copy failed", extra={"event": str(event.id), "error": event.error})
+        with self._sf() as s:
+            s.add(event)
+            s.commit()
+        log.info("moment detected", extra={
+            "event": str(event.id), "streamer": str(track.streamer_id), "type": m.event_type,
+            "engagement": m.engagement, "confidence": m.confidence, "at": m.peak_at.isoformat(),
+        })
+        await self._bus.publish("event.detected", {
+            "id": str(event.id), "streamer_id": str(track.streamer_id), "event_at": m.peak_at.isoformat(),
+            "engagement": m.engagement, "status": event.status,
+        })

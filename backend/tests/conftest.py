@@ -13,7 +13,7 @@ PASSWORD = "pw-test-123456"
 
 
 @pytest.fixture
-def settings() -> Settings:
+def settings(tmp_path) -> Settings:
     return Settings(
         _env_file=None,
         secret_key="x" * 40,
@@ -23,6 +23,7 @@ def settings() -> Settings:
         simulation_enabled=True,
         cookie_secure=False,
         discord_webhook_url=None,
+        media_dir=str(tmp_path / "media"),
     )
 
 

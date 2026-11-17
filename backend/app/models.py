@@ -6,6 +6,7 @@ from sqlalchemy import (
     JSON,
     Boolean,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -165,3 +166,34 @@ class Recording(Base):
     restarts: Mapped[int] = mapped_column(Integer, default=0)
     stop_reason: Mapped[str | None] = mapped_column(String(32))
     error: Mapped[str | None] = mapped_column(String(500))
+
+
+class EventStatus(str, enum.Enum):
+    DETECTED = "DETECTED"
+    PROCESSING = "PROCESSING"
+    READY_FOR_REVIEW = "READY_FOR_REVIEW"
+    DISCARDED = "DISCARDED"
+    FAILED = "FAILED"
+
+
+class DetectedEvent(Base):
+    """A candidate moment found by the signal-based detector (Phase 4)."""
+
+    __tablename__ = "detected_events"
+    __table_args__ = (Index("ix_detected_events_event_at", "event_at"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    streamer_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("streamers.id", ondelete="CASCADE"), index=True)
+    livestream_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("livestreams.id", ondelete="SET NULL"))
+    platform: Mapped[str] = mapped_column(String(16))
+    event_at: Mapped[datetime] = mapped_column(UTCDateTime)  # peak
+    window_start: Mapped[datetime] = mapped_column(UTCDateTime)
+    window_end: Mapped[datetime] = mapped_column(UTCDateTime)
+    event_type: Mapped[str] = mapped_column(String(32))
+    signals: Mapped[dict] = mapped_column(JSON)
+    confidence: Mapped[float] = mapped_column(Float)
+    engagement: Mapped[float] = mapped_column(Float)
+    status: Mapped[str] = mapped_column(String(20), default=EventStatus.DETECTED.value)
+    footage_path: Mapped[str | None] = mapped_column(String(300))  # raw window copied out of the buffer
+    error: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

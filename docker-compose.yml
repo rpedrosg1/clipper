@@ -59,6 +59,12 @@ services:
     depends_on:
       api: { condition: service_healthy }
 
+  detector:
+    <<: *backend
+    command: python -m app.detector
+    depends_on:
+      api: { condition: service_healthy }
+
   web:
     build: ./frontend
     ports:
@@ -67,6 +73,22 @@ services:
       api: { condition: service_healthy }
     restart: unless-stopped
 
+  # Experimental, separate from the clipper (see docs/FACELESS.md). Only starts with:
+  #   docker compose --profile faceless up -d faceless
+  faceless:
+    profiles: ["faceless"]
+    # latest-tiny, built 2025-05-22 (arm64/amd64); pinned by digest so it never changes silently
+    image: gyoridavid/short-video-maker@sha256:4cbb6bfd1ceca2a812833ec5773cabc7376e0922bc32cd35fc400bf0f2485c3b
+    environment:
+      PEXELS_API_KEY: ${PEXELS_API_KEY:-}
+      LOG_LEVEL: info
+    ports:
+      - "127.0.0.1:3123:3123"            # local only: REST API + MCP (/mcp/sse)
+    volumes:
+      - faceless:/app/data
+    restart: unless-stopped
+
 volumes:
+  faceless:
   pgdata:
   media:

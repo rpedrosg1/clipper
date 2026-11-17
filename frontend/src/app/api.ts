@@ -10,6 +10,7 @@ import {
   Permission,
   Platform,
   Streamer,
+  Moment,
 } from './models';
 
 export interface StreamerPatch {
@@ -44,6 +45,12 @@ export class Api {
     if (opts.active !== undefined) q.set('active', String(opts.active));
     if (opts.streamerId) q.set('streamer_id', opts.streamerId);
     return firstValueFrom(this.http.get<Livestream[]>(`/api/livestreams?${q}`));
+  };
+
+  moments = (opts: { streamerId?: string; sort?: 'recent' | 'engagement' } = {}) => {
+    const q = new URLSearchParams({ limit: '100', sort: opts.sort ?? 'recent' });
+    if (opts.streamerId) q.set('streamer_id', opts.streamerId);
+    return firstValueFrom(this.http.get<Moment[]>(`/api/moments?${q}`));
   };
 
   integrations = () => firstValueFrom(this.http.get<Integrations>('/api/system/integrations'));

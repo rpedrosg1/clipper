@@ -37,6 +37,8 @@ def source_argv(platform: str, stream_url: str, quality: str, streamlink: str = 
         return [ffmpeg, "-hide_banner", "-loglevel", "error", "-re",
                 "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30",
                 "-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
+                # quiet tone with a loud 3 s burst every 3 minutes, so detection has moments to find
+                "-af", "volume='if(lt(mod(t,180),3),1,0.08)':eval=frame",
                 "-c:v", "libx264", "-preset", "veryfast", "-g", "60", "-pix_fmt", "yuv420p",
                 "-c:a", "aac", "-f", "mpegts", "pipe:1"]
     raise ValueError(f"no recording source for platform {platform!r}")

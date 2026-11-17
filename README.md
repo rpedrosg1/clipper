@@ -25,6 +25,11 @@ Plataforma pessoal para monitorizar streamers, detetar momentos e gerar clips ve
 
 Para ver o fluxo completo hoje existe a plataforma **Simulada** (`SIMULATION_ENABLED=true`, só para desenvolvimento): cria um streamer simulado e usa o botão "Pôr em direto".
 
+## Roteiro e planeamento
+
+- Fase 4 (deteção de momentos), em curso: [docs/FASE4_DETECAO.md](docs/FASE4_DETECAO.md)
+- Funcionalidade paralela, experimental: vídeos *faceless* para YouTube ([docs/FACELESS.md](docs/FACELESS.md)), com o serviço opcional `docker compose --profile faceless up -d faceless`.
+
 ## Arrancar com Docker
 
 ```bash

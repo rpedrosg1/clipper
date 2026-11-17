@@ -112,3 +112,21 @@ export interface ServerEvent {
   type: string;
   data: any;
 }
+
+export interface Moment {
+  id: string;
+  streamer_id: string;
+  username: string;
+  platform: Platform;
+  livestream_id: string | null;
+  event_at: string;
+  window_start: string;
+  window_end: string;
+  event_type: string;
+  signals: Record<string, { value: number; z: number; score: number }>;
+  confidence: number;
+  engagement: number;
+  status: string;
+  error: string | null;
+  has_footage: boolean;
+}

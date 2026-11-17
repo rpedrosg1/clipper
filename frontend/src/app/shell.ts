@@ -14,6 +14,7 @@ import { Events } from './events';
           <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">Visão geral</a>
           <a routerLink="/streamers" routerLinkActive="active">Streamers</a>
           <a routerLink="/diretos" routerLinkActive="active">Diretos</a>
+          <a routerLink="/momentos" routerLinkActive="active">Momentos</a>
           <a routerLink="/integracoes" routerLinkActive="active">Integrações</a>
           <a routerLink="/saude" routerLinkActive="active">Saúde do sistema</a>
         </nav>

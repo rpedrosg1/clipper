@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from tests.conftest import PASSWORD
 
 
@@ -236,3 +238,56 @@ def test_health_reports_recorder(client, session_factory):
     r = client.get("/api/system/health").json()["recorder"]
     assert r["running"] is True
     assert r["active"] == 2 and r["buffer_bytes"] == 123 and r["buffer_limit_bytes"] == 1000
+
+
+# --- detected moments --------------------------------------------------------
+
+
+def _event(session_factory, sid, footage=None, engagement=0.8, minutes_ago=1):
+    import uuid as _uuid
+    from datetime import datetime, timedelta, timezone
+
+    from app.models import DetectedEvent
+
+    at = datetime.now(timezone.utc) - timedelta(minutes=minutes_ago)
+    with session_factory() as s:
+        e = DetectedEvent(streamer_id=_uuid.UUID(sid), platform="simulated", event_at=at,
+                          window_start=at - timedelta(seconds=40), window_end=at + timedelta(seconds=15),
+                          event_type="audio_spike", signals={"audio_loudness": {"value": -8, "z": 9, "score": 1}},
+                          confidence=0.7, engagement=engagement, status="DETECTED",
+                          footage_path=str(footage) if footage else None)
+        s.add(e)
+        s.commit()
+        return str(e.id)
+
+
+def test_moments_are_listed_newest_first_with_streamer(client, session_factory):
+    sid = make(client, platform="simulated", username="m1").json()["id"]
+    _event(session_factory, sid, engagement=0.5, minutes_ago=10)
+    newest = _event(session_factory, sid, engagement=0.9, minutes_ago=1)
+    data = client.get("/api/moments").json()
+    assert [m["id"] for m in data][0] == newest
+    assert data[0]["username"] == "m1" and data[0]["engagement"] == 0.9
+    assert data[0]["has_footage"] is False
+    by_score = client.get("/api/moments?sort=engagement").json()
+    assert by_score[0]["engagement"] == 0.9
+
+
+def test_moment_footage_is_served_only_from_the_media_folder(client, session_factory, tmp_path, settings):
+    sid = make(client, platform="simulated", username="m2").json()["id"]
+    media = Path(settings.media_dir) / "events"
+    media.mkdir(parents=True, exist_ok=True)
+    clip = media / "ok.mp4"
+    clip.write_bytes(b"\x00\x00\x00\x18ftypmp42")
+    ok = _event(session_factory, sid, footage=clip)
+    r = client.get(f"/api/moments/{ok}/footage")
+    assert r.status_code == 200 and r.headers["content-type"] == "video/mp4"
+
+    outside = tmp_path / "secret.mp4"
+    outside.write_bytes(b"nope")
+    bad = _event(session_factory, sid, footage=outside)
+    assert client.get(f"/api/moments/{bad}/footage").status_code == 404
+
+
+def test_moments_require_login(anon_client):
+    assert anon_client.get("/api/moments").status_code == 401
