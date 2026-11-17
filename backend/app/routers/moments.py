@@ -7,12 +7,12 @@ from typing import Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import FileResponse
-from pydantic import BaseModel
-from sqlalchemy import select
+from pydantic import BaseModel, Field
+from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.deps import get_session
-from app.models import DetectedEvent, Streamer
+from app.deps import audit, get_session
+from app.models import DetectedEvent, Streamer, utcnow
 from app.security import CurrentUser
 
 router = APIRouter(prefix="/api", tags=["moments"], dependencies=[CurrentUser])
@@ -34,6 +34,23 @@ class MomentOut(BaseModel):
     status: str
     error: str | None
     has_footage: bool
+    rating: str | None
+    rating_note: str | None
+
+
+class RatingIn(BaseModel):
+    rating: Literal["good", "bad"] | None
+    note: str | None = Field(default=None, max_length=300)
+
+
+def _out(e: DetectedEvent, st: Streamer) -> MomentOut:
+    return MomentOut(
+        id=e.id, streamer_id=e.streamer_id, username=st.display_name or st.username, platform=e.platform,
+        livestream_id=e.livestream_id, event_at=e.event_at, window_start=e.window_start,
+        window_end=e.window_end, event_type=e.event_type, signals=e.signals, confidence=e.confidence,
+        engagement=e.engagement, status=e.status, error=e.error, has_footage=bool(e.footage_path),
+        rating=e.rating, rating_note=e.rating_note,
+    )
 
 
 @router.get("/moments", response_model=list[MomentOut])
@@ -41,6 +58,7 @@ def list_moments(
     streamer_id: uuid.UUID | None = None,
     platform: str | None = None,
     sort: Literal["recent", "engagement"] = "recent",
+    rating: Literal["good", "bad", "unrated"] | None = None,
     limit: int = Query(50, ge=1, le=200),
     offset: int = Query(0, ge=0),
     session: Session = Depends(get_session),
@@ -50,17 +68,43 @@ def list_moments(
         q = q.where(DetectedEvent.streamer_id == streamer_id)
     if platform:
         q = q.where(DetectedEvent.platform == platform)
+    if rating == "unrated":
+        q = q.where(DetectedEvent.rating.is_(None))
+    elif rating:
+        q = q.where(DetectedEvent.rating == rating)
     order = DetectedEvent.engagement.desc() if sort == "engagement" else DetectedEvent.event_at.desc()
     q = q.order_by(order, DetectedEvent.event_at.desc()).limit(limit).offset(offset)
-    return [
-        MomentOut(
-            id=e.id, streamer_id=e.streamer_id, username=st.display_name or st.username, platform=e.platform,
-            livestream_id=e.livestream_id, event_at=e.event_at, window_start=e.window_start,
-            window_end=e.window_end, event_type=e.event_type, signals=e.signals, confidence=e.confidence,
-            engagement=e.engagement, status=e.status, error=e.error, has_footage=bool(e.footage_path),
-        )
-        for e, st in session.execute(q).all()
-    ]
+    return [_out(e, st) for e, st in session.execute(q).all()]
+
+
+@router.get("/moments/summary")
+def moments_summary(session: Session = Depends(get_session)):
+    """How detection is doing according to the user's ratings (for calibration)."""
+    def avg(rating):
+        v = session.scalar(select(func.avg(DetectedEvent.engagement)).where(DetectedEvent.rating == rating))
+        return round(float(v), 3) if v is not None else None
+
+    counts = dict(session.execute(select(DetectedEvent.rating, func.count()).group_by(DetectedEvent.rating)).all())
+    total = sum(counts.values())
+    return {
+        "total": total, "good": counts.get("good", 0), "bad": counts.get("bad", 0), "unrated": counts.get(None, 0),
+        "avg_engagement_good": avg("good"), "avg_engagement_bad": avg("bad"),
+    }
+
+
+@router.patch("/moments/{moment_id}", response_model=MomentOut)
+def rate_moment(moment_id: uuid.UUID, body: RatingIn, session: Session = Depends(get_session),
+                user: str = CurrentUser):
+    e = session.get(DetectedEvent, moment_id)
+    if e is None:
+        raise HTTPException(404, "Momento não encontrado")
+    e.rating = body.rating
+    e.rating_note = body.note if body.rating else None
+    e.rated_at = utcnow() if body.rating else None
+    audit(session, user, "moment.rated", "detected_event", e.id,
+          {"rating": body.rating, "engagement": e.engagement, "type": e.event_type})
+    session.commit()
+    return _out(e, session.get(Streamer, e.streamer_id))
 
 
 @router.get("/moments/{moment_id}/footage")

@@ -1,7 +1,12 @@
 # Vídeos "faceless" para YouTube (experiência paralela)
 
 Funcionalidade **paralela aos clips**, decidida a 2026-11-17. Não faz parte do pipeline de clips.
-Estado: **experiência (opção A)**, fora do código do Clipper.
+Estado: **em pausa (2026-11-17)**. O Pexels suspendeu a emissão de novas chaves de API
+("New API key issuance is currently paused") e o short-video-maker só usa o Pexels para os vídeos de fundo.
+Retomar quando o Pexels voltar a emitir chaves. Alternativa avaliada: Pixabay (tem vídeos e chave
+gratuita) exigiria alterar o short-video-maker (fork, TypeScript); Unsplash (só fotografias) e
+Openverse (imagens/áudio, sem vídeo) não servem, porque a ferramenta só aceita vídeo de fundo.
+Só gratuito na opção A; a opção B (automática) exigiria API de LLM paga e não será feita.
 
 ## Objetivo
 Gerar vídeos curtos para um canal próprio de YouTube a partir de um tema:

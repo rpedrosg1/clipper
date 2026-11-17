@@ -136,6 +136,17 @@ export interface Moment {
   status: string;
   error: string | null;
   has_footage: boolean;
+  rating: 'good' | 'bad' | null;
+  rating_note: string | null;
+}
+
+export interface MomentsSummary {
+  total: number;
+  good: number;
+  bad: number;
+  unrated: number;
+  avg_engagement_good: number | null;
+  avg_engagement_bad: number | null;
 }
 
 export interface TwitchChatStatus {

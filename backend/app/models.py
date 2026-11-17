@@ -196,6 +196,9 @@ class DetectedEvent(Base):
     engagement: Mapped[float] = mapped_column(Float)
     status: Mapped[str] = mapped_column(String(20), default=EventStatus.DETECTED.value)
     footage_path: Mapped[str | None] = mapped_column(String(300))  # raw window copied out of the buffer
+    rating: Mapped[str | None] = mapped_column(String(8))  # good | bad | None (user feedback, for calibration)
+    rating_note: Mapped[str | None] = mapped_column(String(300))
+    rated_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     error: Mapped[str | None] = mapped_column(String(500))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
 

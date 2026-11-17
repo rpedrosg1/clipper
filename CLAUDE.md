@@ -9,7 +9,7 @@ O utilizador escreve em português (PT-PT): responder em português.
 ## Estado
 - Fase 1 (pesquisa) e Fase 2 (MVP de monitorização) concluídas e verificadas (Docker, CI, Discord real). **Atual: Fase 3** (monitorização real + gravação).
 - **Fase 4 (deteção) em curso desde 2026-11-17**, desenho em `docs/FASE4_DETECAO.md`. Kick adiado pelo utilizador.
-- Funcionalidade paralela (2026-11-17): vídeos faceless para YouTube = skills `yt-*` (planeamento) + MCP `short-video-maker` (geração), por agora só como experiência fora do código (opção A); ver `docs/FACELESS.md`. Não deve atrasar as fases dos clips.
+- Funcionalidade paralela (2026-11-17): vídeos faceless para YouTube = skills `yt-*` (planeamento) + MCP `short-video-maker` (geração), por agora só como experiência fora do código (opção A), **em pausa** porque o Pexels suspendeu novas chaves; ver `docs/FACELESS.md`. Só se faz se for gratuito. Não deve atrasar as fases dos clips.
 - Fases seguintes: 5 clips FFmpeg + dashboard de clips, 6 publicação, 7 hardening (cifrar credenciais, backups, HTTPS, deploy).
 - Fase 3, ordem das plataformas (decisão do utilizador, 2026-11-16): Twitch → YouTube → Kick.
 - Twitch: monitorização real feita e verificada (2026-11-16) em `app/platforms/twitch.py`; credenciais no `.env`. Gravação/rolling buffer feita (2026-11-16, `app/recording/`, worker `python -m app.recorder`), verificada com a simulada; gravação Twitch real por testar (sem streamer autorizado). YouTube feito (2026-11-17).

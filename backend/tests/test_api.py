@@ -361,3 +361,30 @@ def test_health_reports_chat_reader(client, session_factory):
         s.commit()
     c = client.get("/api/system/health").json()["chat"]
     assert c["running"] is True and c["channels"] == 3 and c["account"] == "eu"
+
+
+def test_moment_can_be_rated_good_bad_or_cleared(client, session_factory):
+    sid = make(client, platform="simulated", username="r1").json()["id"]
+    mid = _event(session_factory, sid)
+    assert client.get("/api/moments").json()[0]["rating"] is None
+
+    r = client.patch(f"/api/moments/{mid}", json={"rating": "good", "note": "grande reação"})
+    assert r.status_code == 200 and r.json()["rating"] == "good" and r.json()["rating_note"] == "grande reação"
+    assert client.patch(f"/api/moments/{mid}", json={"rating": "bad"}).json()["rating"] == "bad"
+    assert client.patch(f"/api/moments/{mid}", json={"rating": None}).json()["rating"] is None
+    assert client.patch(f"/api/moments/{mid}", json={"rating": "meh"}).status_code == 422
+    assert any(a["action"] == "moment.rated" for a in client.get("/api/audit").json())
+
+
+def test_moments_can_be_filtered_by_rating_and_summarised(client, session_factory):
+    sid = make(client, platform="simulated", username="r2").json()["id"]
+    good = _event(session_factory, sid, engagement=0.8)
+    bad = _event(session_factory, sid, engagement=0.35)
+    _event(session_factory, sid, engagement=0.5)
+    client.patch(f"/api/moments/{good}", json={"rating": "good"})
+    client.patch(f"/api/moments/{bad}", json={"rating": "bad"})
+    assert [m["id"] for m in client.get("/api/moments?rating=good").json()] == [good]
+    assert len(client.get("/api/moments?rating=unrated").json()) == 1
+    s = client.get("/api/moments/summary").json()
+    assert s["total"] == 3 and s["good"] == 1 and s["bad"] == 1 and s["unrated"] == 1
+    assert s["avg_engagement_good"] == 0.8 and s["avg_engagement_bad"] == 0.35

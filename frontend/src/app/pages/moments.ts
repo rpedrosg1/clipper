@@ -2,7 +2,7 @@ import { Component, OnInit, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { Api } from '../api';
 import { Events } from '../events';
-import { Moment, Streamer } from '../models';
+import { Moment, MomentsSummary, Streamer } from '../models';
 import { PLATFORM_LABEL, errorMessage, formatDateTime } from '../util';
 
 const TYPE_LABEL: Record<string, string> = {
@@ -36,6 +36,16 @@ const STATUS_LABEL: Record<string, string> = {
       <div class="banner" role="alert">{{ error() }}</div>
     }
 
+    @if (summary(); as s) {
+      <ul class="facts">
+        <li><b>{{ s.total }}</b> momentos</li>
+        <li><b>{{ s.good }}</b> bons{{ s.avg_engagement_good !== null ? ' (pontuação média ' + pct(s.avg_engagement_good) + ')' : '' }}</li>
+        <li><b>{{ s.bad }}</b> maus{{ s.avg_engagement_bad !== null ? ' (pontuação média ' + pct(s.avg_engagement_bad) + ')' : '' }}</li>
+        <li><b>{{ s.unrated }}</b> por avaliar</li>
+      </ul>
+      <p class="muted">Avalia os momentos com 👍 / 👎: é com isto que se afinam o limiar e os pesos da deteção.</p>
+    }
+
     <div class="add-form" style="padding-top:0">
       <label class="field">
         <span>Streamer</span>
@@ -44,6 +54,15 @@ const STATUS_LABEL: Record<string, string> = {
           @for (s of streamers(); track s.id) {
             <option [value]="s.id">{{ s.display_name || s.username }} ({{ platform(s.platform) }})</option>
           }
+        </select>
+      </label>
+      <label class="field">
+        <span>Avaliação</span>
+        <select (change)="rating.set($any($event.target).value); load()">
+          <option value="">Todas</option>
+          <option value="unrated">Por avaliar</option>
+          <option value="good">Bons</option>
+          <option value="bad">Maus</option>
         </select>
       </label>
       <label class="field">
@@ -67,6 +86,7 @@ const STATUS_LABEL: Record<string, string> = {
             <th>Sinais</th>
             <th>Estado</th>
             <th>Vídeo</th>
+            <th>Avaliação</th>
           </tr>
         </thead>
         <tbody>
@@ -104,10 +124,16 @@ const STATUS_LABEL: Record<string, string> = {
                   <span class="muted">—</span>
                 }
               </td>
+              <td style="white-space:nowrap">
+                <button class="btn small" type="button" [class.primary]="m.rating === 'good'" [attr.aria-pressed]="m.rating === 'good'"
+                        title="Bom momento" (click)="rate(m, 'good')">👍 Bom</button>
+                <button class="btn small" type="button" [class.danger]="m.rating === 'bad'" [attr.aria-pressed]="m.rating === 'bad'"
+                        title="Mau momento" (click)="rate(m, 'bad')">👎 Mau</button>
+              </td>
             </tr>
           } @empty {
             <tr>
-              <td colspan="8" class="muted">
+              <td colspan="9" class="muted">
                 {{ loaded() ? 'Ainda não foram detetados momentos. Só são analisados diretos que estão a ser gravados.' : 'A carregar…' }}
               </td>
             </tr>
@@ -126,6 +152,8 @@ export class Moments implements OnInit {
   protected streamerId = signal('');
   protected sort = signal<'recent' | 'engagement'>('recent');
   protected playing = signal<string | null>(null);
+  protected rating = signal('');
+  protected summary = signal<MomentsSummary | null>(null);
   protected loaded = signal(false);
   protected error = signal<string | null>(null);
 
@@ -146,12 +174,28 @@ export class Moments implements OnInit {
 
   async load(): Promise<void> {
     try {
-      this.rows.set(await this.api.moments({ streamerId: this.streamerId() || undefined, sort: this.sort() }));
+      const [rows, summary] = await Promise.all([
+        this.api.moments({ streamerId: this.streamerId() || undefined, sort: this.sort(), rating: this.rating() || undefined }),
+        this.api.momentsSummary(),
+      ]);
+      this.rows.set(rows);
+      this.summary.set(summary);
       this.error.set(null);
     } catch (e) {
       this.error.set(errorMessage(e));
     } finally {
       this.loaded.set(true);
+    }
+  }
+
+  async rate(m: Moment, value: 'good' | 'bad'): Promise<void> {
+    const next = m.rating === value ? null : value; // clicking the active button clears it
+    try {
+      const updated = await this.api.rateMoment(m.id, next);
+      this.rows.update((rows) => rows.map((r) => (r.id === m.id ? updated : r)));
+      this.summary.set(await this.api.momentsSummary());
+    } catch (e) {
+      this.error.set(errorMessage(e));
     }
   }
 

@@ -78,4 +78,9 @@ ficam protegidos da limpeza do buffer até o clip ser gerado.
     só picos fortes contam; o chat calmo (0,2 msg/s) faz de uma rajada de ~3 msg/s um sinal forte.
 - [x] Retenção dos vídeos de `media/events`: 7 dias (`MOMENTS_KEEP_DAYS`) e 10 GB no total
   (`MOMENTS_MAX_TOTAL_GB`), mais antigos primeiro; o evento fica, só o vídeo sai.
-- [ ] Calibração com diretos reais autorizados.
+- [ ] Calibração com diretos reais (em curso desde 2026-11-17):
+  - Primeiras leituras (3 canais Twitch): melhores candidatos com pontuação 0,21–0,26 contra o limiar
+    0,45 por defeito, que se revelou conservador para chats pequenos.
+  - Limiar baixado para 0,3 no `.env` (`DETECTION_ENGAGEMENT_THRESHOLD`) para recolher candidatos.
+  - Avaliação 👍/👎 na página Momentos (`rating`, migração 0005), filtro por avaliação e
+    `/api/moments/summary` (pontuação média dos bons vs maus) para afinar limiar, pesos e desfasamento.

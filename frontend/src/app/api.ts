@@ -11,6 +11,7 @@ import {
   Platform,
   Streamer,
   Moment,
+  MomentsSummary,
   TwitchChatPoll,
   TwitchChatStart,
   TwitchChatStatus,
@@ -50,11 +51,16 @@ export class Api {
     return firstValueFrom(this.http.get<Livestream[]>(`/api/livestreams?${q}`));
   };
 
-  moments = (opts: { streamerId?: string; sort?: 'recent' | 'engagement' } = {}) => {
+  moments = (opts: { streamerId?: string; sort?: 'recent' | 'engagement'; rating?: string } = {}) => {
     const q = new URLSearchParams({ limit: '100', sort: opts.sort ?? 'recent' });
     if (opts.streamerId) q.set('streamer_id', opts.streamerId);
+    if (opts.rating) q.set('rating', opts.rating);
     return firstValueFrom(this.http.get<Moment[]>(`/api/moments?${q}`));
   };
+
+  rateMoment = (id: string, rating: 'good' | 'bad' | null) =>
+    firstValueFrom(this.http.patch<Moment>(`/api/moments/${id}`, { rating }));
+  momentsSummary = () => firstValueFrom(this.http.get<MomentsSummary>('/api/moments/summary'));
 
   twitchChat = () => firstValueFrom(this.http.get<TwitchChatStatus>('/api/integrations/twitch-chat'));
   twitchChatConnect = () =>
