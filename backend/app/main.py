@@ -7,7 +7,7 @@ from app.logging_setup import setup_logging
 from app.crypto import Vault
 from app.platforms.registry import build_adapters
 from app.platforms.twitch_user import TwitchUserAuth
-from app.routers import auth, integrations, moments, settings as settings_router, streamers, system
+from app.routers import auth, integrations, moments, settings as settings_router, streamers, system, topics
 from app.security import Authenticator, FailureLimiter, csrf_guard
 from app.services.events import make_bus
 from app.services.notifier import DiscordNotifier
@@ -55,4 +55,5 @@ def create_app(settings: Settings | None = None, *, session_factory=None, bus=No
     app.include_router(moments.router)
     app.include_router(integrations.router)
     app.include_router(settings_router.router)
+    app.include_router(topics.router)
     return app

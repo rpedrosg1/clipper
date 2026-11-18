@@ -17,6 +17,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
         <nav class="nav" aria-label="Principal">
           <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">Visão geral</a>
           <a routerLink="/streamers" routerLinkActive="active">Streamers</a>
+          <a routerLink="/temas" routerLinkActive="active">Temas e jogos</a>
           <a routerLink="/diretos" routerLinkActive="active">Diretos</a>
           <a routerLink="/momentos" routerLinkActive="active">
             Momentos

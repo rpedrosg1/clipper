@@ -192,3 +192,20 @@ def test_extra_webhooks_must_be_discord_urls(settings):
 
     with pytest.raises(ValidationError):
         Settings(**{**settings.model_dump(), "discord_webhook_moments": "https://evil.example/hook"})
+
+
+def test_discord_test_message_reaches_every_configured_channel():
+    from app.services.notifier import DiscordNotifier
+
+    sent = []
+    client = httpx.AsyncClient(transport=httpx.MockTransport(lambda r: sent.append(str(r.url)) or httpx.Response(204)))
+    n = DiscordNotifier("https://discord.com/api/webhooks/1/general", client=client,
+                        moments_url="https://discord.com/api/webhooks/2/moments",
+                        alerts_url="https://discord.com/api/webhooks/3/alerts")
+    assert run(n.test_channels("d")) == {"general": True, "moments": True, "alerts": True}
+    assert len(sent) == 3
+
+    sent.clear()
+    only_general = DiscordNotifier("https://discord.com/api/webhooks/1/general", client=client)
+    assert run(only_general.test_channels("d")) == {"general": True}
+    assert len(sent) == 1

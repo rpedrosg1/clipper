@@ -69,10 +69,19 @@ import { PLATFORM_LABEL, errorMessage } from '../util';
     <h2>Discord</h2>
     @if (data(); as d) {
       @if (d.discord.configured) {
-        <p>As notificações de início e fim de direto são enviadas para o canal do webhook configurado.</p>
+        <p>As notificações vão para estes canais do teu servidor:</p>
+        <ul class="channels">
+          <li><b>Geral</b>: início e fim de diretos, gravações iniciadas. <span class="pill on">Ligado</span></li>
+          <li><b>Momentos</b>: cada momento detetado, com ligação para o ver.
+            @if (d.discord.channels?.moments) { <span class="pill on">Ligado</span> }
+            @else { <span class="pill">Não configurado (DISCORD_WEBHOOK_MOMENTS): não são enviados</span> }</li>
+          <li><b>Alertas</b>: gravações que falharam.
+            @if (d.discord.channels?.alerts) { <span class="pill on">Ligado</span> }
+            @else { <span class="pill">Usa o canal geral (DISCORD_WEBHOOK_ALERTS vazio)</span> }</li>
+        </ul>
         @if (result()) {
           <div class="banner" [class.ok]="result() === 'ok'" role="status">
-            {{ result() === 'ok' ? 'Mensagem de teste enviada. Confirma no canal do Discord.' : resultError() }}
+            {{ result() === 'ok' ? 'Mensagem de teste enviada para ' + sentTo() + '. Confirma no Discord.' : resultError() }}
           </div>
         }
         <button class="btn" type="button" [disabled]="testing()" (click)="test()">
@@ -93,6 +102,7 @@ export class IntegrationsPage implements OnInit {
   protected testing = signal(false);
   protected result = signal<'ok' | 'error' | null>(null);
   protected resultError = signal('');
+  protected sentTo = signal('');
   protected chat = signal<TwitchChatStatus | null>(null);
   protected device = signal<TwitchChatStart | null>(null);
   private pollTimer?: ReturnType<typeof setTimeout>;
@@ -116,7 +126,10 @@ export class IntegrationsPage implements OnInit {
     this.testing.set(true);
     this.result.set(null);
     try {
-      await this.api.discordTest();
+      const r = await this.api.discordTest();
+      const names: Record<string, string> = { general: 'geral', moments: 'momentos', alerts: 'alertas' };
+      const list = Object.keys(r.channels ?? { general: true }).map((k) => names[k] ?? k);
+      this.sentTo.set(list.length > 1 ? `${list.length} canais (${list.join(', ')})` : 'o canal geral');
       this.result.set('ok');
     } catch (e) {
       this.resultError.set(errorMessage(e));

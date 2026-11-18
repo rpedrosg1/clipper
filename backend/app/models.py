@@ -76,6 +76,7 @@ class Streamer(Base):
     is_live: Mapped[bool] = mapped_column(Boolean, default=False)
     last_live_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    discovered_via: Mapped[str | None] = mapped_column(String(200))  # topic that suggested this streamer
 
     livestreams: Mapped[list["Livestream"]] = relationship(
         back_populates="streamer", cascade="all, delete-orphan", passive_deletes=True
@@ -219,3 +220,24 @@ class IntegrationCredential(Base):
     needs_reconnect: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     updated_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow, onupdate=utcnow)
+
+
+class Topic(Base):
+    """A game/category whose most watched live streams are tracked (Twitch only for now)."""
+
+    __tablename__ = "topics"
+    __table_args__ = (UniqueConstraint("platform", "category_id", name="uq_topic_platform_category"),)
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    platform: Mapped[str] = mapped_column(String(16), default="twitch")
+    category_id: Mapped[str] = mapped_column(String(64))
+    name: Mapped[str] = mapped_column(String(200))
+    box_art_url: Mapped[str | None] = mapped_column(String(400))
+    top_n: Mapped[int] = mapped_column(Integer, default=3)
+    language: Mapped[str | None] = mapped_column(String(8))
+    auto_add: Mapped[bool] = mapped_column(Boolean, default=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True)
+    top: Mapped[list] = mapped_column(JSON, default=list)
+    checked_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    error: Mapped[str | None] = mapped_column(String(300))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

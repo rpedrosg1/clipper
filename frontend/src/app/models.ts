@@ -18,6 +18,39 @@ export interface Streamer {
   current_viewers: number | null;
   recording_status: RecordingStatus | null;
   moments: { total: number; good: number; bad: number };
+  discovered_via: string | null;
+}
+
+export interface TopicCategory {
+  id: string;
+  name: string;
+  box_art_url: string | null;
+}
+
+export interface TopicEntry {
+  login: string;
+  name: string;
+  user_id: string | null;
+  viewers: number;
+  title: string;
+  language: string | null;
+  started_at: string | null;
+  streamer: { id: string; monitoring_enabled: boolean; recording_enabled: boolean; permission_status: Permission } | null;
+}
+
+export interface Topic {
+  id: string;
+  platform: string;
+  category_id: string;
+  name: string;
+  box_art_url: string | null;
+  top_n: number;
+  language: string | null;
+  auto_add: boolean;
+  enabled: boolean;
+  top: TopicEntry[];
+  checked_at: string | null;
+  error: string | null;
 }
 
 export interface Livestream {
@@ -79,7 +112,7 @@ export interface PlatformCaps {
 
 export interface Integrations {
   platforms: PlatformCaps[];
-  discord: { configured: boolean };
+  discord: { configured: boolean; channels?: { general: boolean; moments: boolean; alerts: boolean } };
 }
 
 export interface PlatformHealth {

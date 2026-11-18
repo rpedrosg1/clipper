@@ -35,6 +35,7 @@ class Settings(BaseSettings):
 
     # Monitoring
     monitor_interval_seconds: int = 60
+    discovery_interval_seconds: int = 300        # topics: 1 Twitch request per topic per check
     offline_grace_ticks: int = 2
     simulation_enabled: bool = False
 
@@ -92,6 +93,13 @@ class Settings(BaseSettings):
     def _interval(cls, v: int) -> int:
         if v < 15:
             raise ValueError("MONITOR_INTERVAL_SECONDS must be at least 15")
+        return v
+
+    @field_validator("discovery_interval_seconds")
+    @classmethod
+    def _discovery_interval(cls, v: int) -> int:
+        if v < 60:
+            raise ValueError("DISCOVERY_INTERVAL_SECONDS must be at least 60")
         return v
 
     @model_validator(mode="after")

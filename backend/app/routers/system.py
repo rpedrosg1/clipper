@@ -77,7 +77,8 @@ def integrations(request: Request):
             }
             for name, a in adapters.items()
         ],
-        "discord": {"configured": request.app.state.notifier.enabled},
+        "discord": {"configured": request.app.state.notifier.enabled,
+                    "channels": getattr(request.app.state.notifier, "channels", {})},
     }
 
 
@@ -86,12 +87,14 @@ async def discord_test(request: Request, session: Session = Depends(get_session)
     notifier = request.app.state.notifier
     if not notifier.enabled:
         raise HTTPException(409, "DISCORD_WEBHOOK_URL não está configurado")
-    ok = await notifier.test(request.app.state.settings.dashboard_url)
-    audit(session, user, "discord.test", details={"ok": ok})
+    channels = await notifier.test_channels(request.app.state.settings.dashboard_url)
+    ok = all(channels.values())
+    audit(session, user, "discord.test", details={"ok": ok, "channels": channels})
     session.commit()
     if not ok:
-        raise HTTPException(502, "O Discord rejeitou a mensagem. Verifica o URL do webhook.")
-    return {"ok": True}
+        failed = ", ".join(k for k, v in channels.items() if not v)
+        raise HTTPException(502, f"O Discord rejeitou a mensagem ({failed}). Verifica o URL do webhook.")
+    return {"ok": True, "channels": channels}
 
 
 @router.get("/system/health")

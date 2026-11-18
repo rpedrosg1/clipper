@@ -189,6 +189,20 @@ async def main():
             await p.key("Escape", "Escape", 27)
             await asyncio.sleep(0.5)
 
+            # ← Anterior: back to the moment watched before (no rating is changed)
+            await open_first()
+            src = "document.querySelector('dialog.player video')?.getAttribute('src')"
+            first = await p.js(src)
+            await p.key("n", "KeyN", 78)
+            await asyncio.sleep(1.2)
+            second = await p.js(src)
+            if second and second != first:
+                await p.key("ArrowLeft", "ArrowLeft", 37)
+                await asyncio.sleep(1.2)
+                check("← Anterior volta ao momento visto antes", await p.js(src) == first)
+            await p.key("Escape", "Escape", 27)
+            await asyncio.sleep(0.5)
+
             # live update: a moment created while the page is open must appear on its own
             before = await p.js("document.querySelectorAll('main tbody tr').length")
             subprocess.run(["docker", "compose", "exec", "-T", "detector", "python", "-c", INSERT_TEST_MOMENT],
@@ -231,9 +245,22 @@ async def main():
             await p.shot("6-definicoes.png")
 
             await p.goto(BASE + "/streamers")
-            check("Streamers: colunas de espectadores e momentos",
-                  await p.js("['Espectadores', 'Momentos'].every(t => document.querySelector('main thead').innerText.includes(t))"))
+            check("Streamers: colunas 'Agora' e 'Momentos detetados'",
+                  await p.js("['Agora', 'Momentos detetados'].every(t => document.querySelector('main thead').innerText.includes(t))"))
+            if await p.js("document.querySelectorAll('main .pill.live').length") > 0:
+                check("Streamers: espectadores junto ao 'Em direto' ('… a ver')",
+                      await p.js("!!document.querySelector('main .viewers')?.innerText.includes('a ver')"))
             await p.shot("7-streamers.png")
+
+            await p.goto(BASE + "/temas")
+            check("menu tem 'Temas e jogos'", await p.js("[...document.querySelectorAll('nav a')].some(a => a.innerText.includes('Temas'))"))
+            await p.js("""(() => { const i = document.querySelector('main input[role=searchbox]');
+              i.value = 'Grand Theft Auto VI'; i.dispatchEvent(new Event('input'));
+              document.querySelector('main form button[type=submit]').click(); })()""")
+            await asyncio.sleep(3)
+            first_cat = await p.js("document.querySelector('.cat-list .cat-name')?.innerText ?? null")
+            check(f"Temas: pesquisa na Twitch, nome exato primeiro ({first_cat})", first_cat == "Grand Theft Auto VI")
+            await p.shot("8-temas.png")
 
             await p.goto(BASE + "/diretos")
             link = await p.js("[...document.querySelectorAll('main tbody a')].find(a => a.innerText.includes('momento'))?.getAttribute('href') ?? null")

@@ -57,6 +57,7 @@ class StreamerOut(BaseModel):
     current_viewers: int | None = None
     recording_status: str | None = None
     moments: dict = Field(default_factory=lambda: {"total": 0, "good": 0, "bad": 0})
+    discovered_via: str | None = None
 
 
 class LivestreamOut(BaseModel):

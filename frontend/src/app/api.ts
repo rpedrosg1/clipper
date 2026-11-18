@@ -10,6 +10,8 @@ import {
   Permission,
   Platform,
   Streamer,
+  Topic,
+  TopicCategory,
   DetectionSettings,
   Moment,
   MomentsSummary,
@@ -68,6 +70,18 @@ export class Api {
   detectionSettings = () => firstValueFrom(this.http.get<DetectionSettings>('/api/settings/detection'));
   saveDetectionSettings = (body: DetectionSettings) =>
     firstValueFrom(this.http.put<DetectionSettings>('/api/settings/detection', body));
+  topics = () => firstValueFrom(this.http.get<Topic[]>('/api/topics'));
+  searchTopics = (q: string) =>
+    firstValueFrom(this.http.get<TopicCategory[]>(`/api/topics/search?q=${encodeURIComponent(q)}`));
+  createTopic = (body: { category_id: string; name: string; box_art_url: string | null; top_n: number;
+                         language: string | null; auto_add: boolean }) =>
+    firstValueFrom(this.http.post<Topic>('/api/topics', body));
+  updateTopic = (id: string, body: Partial<Pick<Topic, 'top_n' | 'language' | 'auto_add' | 'enabled'>>) =>
+    firstValueFrom(this.http.patch<Topic>(`/api/topics/${id}`, body));
+  refreshTopic = (id: string) => firstValueFrom(this.http.post<Topic>(`/api/topics/${id}/refresh`, {}));
+  deleteTopic = (id: string) => firstValueFrom(this.http.delete<void>(`/api/topics/${id}`));
+  followFromTopic = (id: string, login: string, record: boolean) =>
+    firstValueFrom(this.http.post<Streamer>(`/api/topics/${id}/follow`, { login, record }));
   alerts = () => firstValueFrom(this.http.get<SystemAlert[]>('/api/system/alerts'));
 
   twitchChat = () => firstValueFrom(this.http.get<TwitchChatStatus>('/api/integrations/twitch-chat'));
@@ -78,7 +92,7 @@ export class Api {
   twitchChatDisconnect = () => firstValueFrom(this.http.delete<void>('/api/integrations/twitch-chat'));
 
   integrations = () => firstValueFrom(this.http.get<Integrations>('/api/system/integrations'));
-  discordTest = () => firstValueFrom(this.http.post<{ ok: boolean }>('/api/system/discord/test', {}));
+  discordTest = () => firstValueFrom(this.http.post<{ ok: boolean; channels: Record<string, boolean> }>('/api/system/discord/test', {}));
   health = () => firstValueFrom(this.http.get<Health>('/api/system/health'));
 
   simulateLive = (id: string, live: boolean, title?: string) =>

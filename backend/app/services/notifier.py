@@ -40,11 +40,16 @@ class DiscordNotifier:
         self._url = webhook_url
         self._moments_url = moments_url
         self._alerts_url = alerts_url or webhook_url
+        self._alerts_own = bool(alerts_url)
         self._client = client or httpx.AsyncClient(timeout=10)
 
     @property
     def enabled(self) -> bool:
         return bool(self._url)
+
+    @property
+    def channels(self) -> dict[str, bool]:
+        return {"general": bool(self._url), "moments": bool(self._moments_url), "alerts": self._alerts_own}
 
     async def _send(self, embed: dict, url: str | None = None) -> bool:
         url = url or self._url
@@ -156,3 +161,23 @@ class DiscordNotifier:
                 "fields": [{"name": "Dashboard", "value": dashboard_url}],
             }
         )
+
+    async def test_channels(self, dashboard_url: str) -> dict[str, bool]:
+        """Send a test message to every configured channel; {channel: delivered}."""
+        channels = {"general": (self._url, "geral (diretos e gravações)")}
+        if self._moments_url:
+            channels["moments"] = (self._moments_url, "momentos detetados")
+        if self._alerts_own:
+            channels["alerts"] = (self._alerts_url, "alertas e falhas")
+        result = {}
+        for key, (url, label) in channels.items():
+            result[key] = await self._send(
+                {
+                    "title": "Ligação ao Discord a funcionar",
+                    "description": f"Mensagem de teste do Clipper para o canal de {label}.",
+                    "color": COLOR_TEST,
+                    "fields": [{"name": "Dashboard", "value": dashboard_url}],
+                },
+                url=url,
+            )
+        return result

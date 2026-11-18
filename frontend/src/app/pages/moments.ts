@@ -93,7 +93,7 @@ const SAFETY_REFRESH_MS = 30_000; // in case a real-time event was missed
     }
 
     <p class="muted shortcuts-hint">
-      ⌨️ No vídeo: <kbd>B</kbd> bom · <kbd>M</kbd> mau · <kbd>P</kbd> ir para o pico · <kbd>→</kbd> seguinte por avaliar · <kbd>Esc</kbd> fechar
+      ⌨️ No vídeo: <kbd>B</kbd> bom · <kbd>M</kbd> mau · <kbd>P</kbd> ir para o pico · <kbd>←</kbd> anterior · <kbd>→</kbd> seguinte por avaliar · <kbd>Esc</kbd> fechar
     </p>
 
     <div class="scroll">
@@ -187,12 +187,16 @@ const SAFETY_REFRESH_MS = 30_000; // in case a real-time event was missed
           </button>
           <span class="spacer"></span>
           <a class="btn small" [href]="'/api/moments/' + m.id + '/footage'" download>Descarregar</a>
+          <button class="btn small" type="button" (click)="openPrevious()" [disabled]="!history().length"
+                  title="Volta ao momento que viste antes deste">
+            <kbd>←</kbd> Anterior
+          </button>
           <button class="btn small" type="button" (click)="openNextUnrated()" [disabled]="!nextUnrated(m.id)">
             Seguinte por avaliar <kbd>→</kbd>
           </button>
         </div>
         <p class="muted" style="margin:0">
-          Atalhos: <kbd>B</kbd> bom · <kbd>M</kbd> mau · <kbd>P</kbd> pico · <kbd>→</kbd> seguinte · <kbd>Esc</kbd> fechar
+          Atalhos: <kbd>B</kbd> bom · <kbd>M</kbd> mau · <kbd>P</kbd> pico · <kbd>←</kbd> anterior · <kbd>→</kbd> seguinte · <kbd>Esc</kbd> fechar
           (ou clique fora da janela). Avaliar passa ao seguinte automaticamente.
         </p>
       }
@@ -216,6 +220,8 @@ export class Moments implements OnInit {
   protected rating = signal('');
   protected summary = signal<MomentsSummary | null>(null);
   protected playing = signal<string | null>(null);
+  /** Moments watched before the current one, in this player session (for "← Anterior"). */
+  protected history = signal<string[]>([]);
   protected loaded = signal(false);
   protected error = signal<string | null>(null);
   protected now = signal(Date.now());
@@ -281,9 +287,13 @@ export class Moments implements OnInit {
   }
 
   // ------------------------------------------------------------ player
-  open(m: Moment): void {
+  open(m: Moment, back = false): void {
     this.seen(m.id);
-    if (this.playing() && this.playing() !== m.id) this.releaseVideo();
+    const prev = this.playing();
+    if (prev && prev !== m.id) {
+      this.releaseVideo();
+      if (!back) this.history.update((h) => [...h, prev]);
+    }
     this.playing.set(m.id);
     const d = this.dialog().nativeElement;
     if (!d.open) d.showModal();
@@ -296,6 +306,22 @@ export class Moments implements OnInit {
   onClosed(): void {
     this.releaseVideo();
     this.playing.set(null);
+    this.history.set([]);
+  }
+
+  /** Back to the moment watched before this one (e.g. to change a rating given by mistake). */
+  openPrevious(): void {
+    const h = [...this.history()];
+    while (h.length) {
+      const id = h.pop()!;
+      const m = this.rows().find((r) => r.id === id);
+      if (m) {
+        this.history.set(h);
+        this.open(m, true);
+        return;
+      }
+    }
+    this.history.set([]);
   }
 
   /**
@@ -353,6 +379,7 @@ export class Moments implements OnInit {
       const v = this.video()?.nativeElement;
       if (v) this.seekPeak(v, m);
     } else if (key === 'arrowright' || key === 'n') this.openNextUnrated();
+    else if (key === 'arrowleft' || key === 'a') this.openPrevious();
     else return;
     event.preventDefault(); // keep the video element from also reacting (e.g. → seeks 5 s)
   }

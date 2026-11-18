@@ -5,6 +5,10 @@ Validated against the official docs on 2026-11-16:
   POST https://id.twitch.tv/oauth2/token; no refresh token, request a new one when it expires)
 - https://dev.twitch.tv/docs/api/reference/streams (GET /helix/streams: app access token works,
   up to 100 repeated user_login / user_id params, only users who are broadcasting are returned)
+- https://dev.twitch.tv/docs/api/reference/streams, read again 2026-11-17: game_id (max 100), language and
+  first (max 100) filters; "The list is in descending order by the number of viewers watching the stream."
+- https://dev.twitch.tv/docs/api/reference/search (GET /helix/search/categories: query, first max 100;
+  prefix/word match, case insensitive; app access token works)
 - https://dev.twitch.tv/docs/api/guide/ (token-bucket rate limit, 429 + Ratelimit-Reset epoch;
   on 503 retry once)
 
@@ -31,6 +35,8 @@ log = logging.getLogger("clipper.twitch")
 
 TOKEN_URL = "https://id.twitch.tv/oauth2/token"
 STREAMS_URL = "https://api.twitch.tv/helix/streams"
+SEARCH_CATEGORIES_URL = "https://api.twitch.tv/helix/search/categories"
+BOX_ART_SIZE = ("144", "192")
 BATCH = 100  # documented maximum of user_login / user_id values per request
 _LOGIN = re.compile(r"^[a-z0-9_]{1,25}$")
 _USER_ID = re.compile(r"^[0-9]+$")
@@ -117,12 +123,15 @@ class TwitchAdapter:
 
     # --------------------------------------------------------------- streams
     async def _get_streams(self, params: list[tuple[str, str]]) -> list[dict]:
+        return await self._helix_get(STREAMS_URL, params)
+
+    async def _helix_get(self, url: str, params: list[tuple[str, str]]) -> list[dict]:
         token = await self._get_token()
         renewed = retried_503 = False
         while True:
             resp = await self._request(
                 "GET",
-                STREAMS_URL,
+                url,
                 params=params,
                 headers={"Authorization": f"Bearer {token}", "Client-Id": self._client_id},
             )
@@ -162,6 +171,41 @@ class TwitchAdapter:
                 s = by_id.get(value) if key == "user_id" else by_login.get(value)
                 out[ref.id] = self._status(s) if s else LiveStatus(is_live=False)
         return out
+
+    # ------------------------------------------------------------ categories
+    async def search_categories(self, query: str, first: int = 10) -> list[dict]:
+        data = await self._helix_get(SEARCH_CATEGORIES_URL, [("query", query.strip()[:100]), ("first", str(first))])
+        w, h = BOX_ART_SIZE
+        found = [
+            {"id": c.get("id"), "name": c.get("name"),
+             "box_art_url": (c.get("box_art_url") or "").replace("{width}", w).replace("{height}", h) or None}
+            for c in data
+            if c.get("id")
+        ]
+        # The docs do not state an order (in practice the exact name can come last): exact match first,
+        # then names starting with the query; otherwise Twitch's order (sort is stable).
+        q = query.strip().lower()
+        return sorted(found, key=lambda c: (0 if (c["name"] or "").lower() == q
+                                            else 1 if (c["name"] or "").lower().startswith(q) else 2))
+
+    async def top_streams(self, game_id: str, first: int = 3, language: str | None = None) -> list[dict]:
+        """Most watched live streams of one category (the API returns them by viewers, descending)."""
+        params = [("game_id", game_id), ("first", str(max(1, min(first, 100)))), ("type", "live")]
+        if language:
+            params.append(("language", language))
+        return [self._top_entry(s) for s in await self._get_streams(params)][:first]
+
+    @staticmethod
+    def _top_entry(s: dict) -> dict:
+        return {
+            "login": (s.get("user_login") or "").lower(),
+            "name": s.get("user_name") or s.get("user_login"),
+            "user_id": s.get("user_id"),
+            "viewers": s.get("viewer_count") or 0,
+            "title": (s.get("title") or "")[:200],
+            "language": s.get("language"),
+            "started_at": s.get("started_at"),
+        }
 
     @staticmethod
     def _status(s: dict) -> LiveStatus:

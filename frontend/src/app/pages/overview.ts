@@ -176,6 +176,11 @@ export class Overview implements OnInit {
       case 'discord.test': return d['ok'] ? 'Mensagem de teste enviada ao Discord' : 'Falha ao enviar mensagem de teste ao Discord';
       case 'simulation.set': return d['live'] ? 'Simulação: streamer posto em direto' : 'Simulação: streamer terminou o direto';
       case 'simulation.platform_mode': return `Simulação: plataforma em modo "${d['mode']}"`;
+      case 'topic.created': return `Tema seguido: ${d['name']}`;
+      case 'topic.deleted': return `Tema removido: ${d['name']}`;
+      case 'topic.updated': return `Tema alterado: ${d['name']}`;
+      case 'topic.followed': return `${d['username']} adicionado a partir do tema ${d['topic']}${d['record'] ? ' (a gravar)' : ''}`;
+      case 'topic.auto_added': return `${d['username']} adicionado automaticamente (top de ${d['topic']})`;
       case 'recording.started': return 'Gravação iniciada';
       case 'recording.stopped':
         return d['reason'] === 'stream_ended' ? 'Gravação terminada (fim do direto)'
