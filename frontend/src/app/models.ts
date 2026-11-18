@@ -148,6 +148,16 @@ export interface Health {
     channels: number;
     last_error: string | null;
   };
+  chat_youtube: {
+    available: boolean;
+    running: boolean;
+    channels: number;
+    units_used: number;
+    daily_units: number;
+    poll_seconds: number | null;
+    paused: boolean;
+    last_error: string | null;
+  };
   disk: { path: string; total_bytes: number; free_bytes: number; used_percent: number };
   simulation_enabled: boolean;
   simulation_mode: 'ok' | 'error' | 'rate_limited' | null;
@@ -176,6 +186,17 @@ export interface Moment {
   has_footage: boolean;
   rating: 'good' | 'bad' | null;
   rating_note: string | null;
+  category_id: string | null;
+  category_name: string | null;
+  topic_followed: boolean;
+  discovered_via: string | null;
+}
+
+export interface MomentCategory {
+  id: string;
+  name: string;
+  count: number;
+  followed: boolean;
 }
 
 export interface MomentsSummary {

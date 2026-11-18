@@ -70,11 +70,11 @@ def test_chat_and_audio_spike_together_is_a_moment_at_the_peak():
 
 def test_a_loud_noise_alone_is_not_enough_when_chat_is_available():
     det = MomentDetector(DetectorConfig())
-    chat, audio = noisy(5, 1, 1), noisy(-30, 1, 2)
+    chat, audio, reactions = noisy(5, 1, 1), noisy(-30, 1, 2), noisy(1, 1, 3)
 
     def values(i):
         a = -5 if i == 300 else audio()  # one very loud second, chat does not react
-        return {"chat_rate": chat(), "audio_loudness": a}
+        return {"chat_rate": chat(), "reaction_rate": reactions(), "audio_loudness": a}  # as the worker sends them
 
     assert feed(det, 400, values) == []
 

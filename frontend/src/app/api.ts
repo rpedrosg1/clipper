@@ -14,6 +14,7 @@ import {
   TopicCategory,
   DetectionSettings,
   Moment,
+  MomentCategory,
   MomentsSummary,
   SystemAlert,
   TwitchChatPoll,
@@ -55,16 +56,18 @@ export class Api {
     return firstValueFrom(this.http.get<Livestream[]>(`/api/livestreams?${q}`));
   };
 
-  moments = (opts: { streamerId?: string; livestreamId?: string; sort?: 'recent' | 'engagement'; rating?: string } = {}) => {
+  moments = (opts: { streamerId?: string; livestreamId?: string; sort?: 'recent' | 'engagement'; rating?: string; category?: string } = {}) => {
     const q = new URLSearchParams({ limit: '100', sort: opts.sort ?? 'recent' });
     if (opts.streamerId) q.set('streamer_id', opts.streamerId);
     if (opts.rating) q.set('rating', opts.rating);
+    if (opts.category) q.set('category', opts.category);
     if (opts.livestreamId) q.set('livestream_id', opts.livestreamId);
     return firstValueFrom(this.http.get<Moment[]>(`/api/moments?${q}`));
   };
 
   rateMoment = (id: string, rating: 'good' | 'bad' | null) =>
     firstValueFrom(this.http.patch<Moment>(`/api/moments/${id}`, { rating }));
+  momentCategories = () => firstValueFrom(this.http.get<MomentCategory[]>('/api/moments/categories'));
   momentsSummary = () => firstValueFrom(this.http.get<MomentsSummary>('/api/moments/summary'));
 
   detectionSettings = () => firstValueFrom(this.http.get<DetectionSettings>('/api/settings/detection'));
@@ -73,6 +76,7 @@ export class Api {
   topics = () => firstValueFrom(this.http.get<Topic[]>('/api/topics'));
   searchTopics = (q: string) =>
     firstValueFrom(this.http.get<TopicCategory[]>(`/api/topics/search?q=${encodeURIComponent(q)}`));
+  popularTopics = () => firstValueFrom(this.http.get<TopicCategory[]>('/api/topics/popular'));
   createTopic = (body: { category_id: string; name: string; box_art_url: string | null; top_n: number;
                          language: string | null; auto_add: boolean }) =>
     firstValueFrom(this.http.post<Topic>('/api/topics', body));

@@ -27,6 +27,8 @@ class LiveStatus:
     stream_id: str | None = None
     started_at: datetime | None = None
     viewers: int | None = None
+    category_id: str | None = None
+    category_name: str | None = None
 
 
 class PlatformError(Exception):

@@ -114,7 +114,7 @@ def test_live_channel_is_detected_with_details_and_others_are_offline():
 
 def test_capabilities_are_honest():
     caps = YouTubeAdapter("k").capabilities
-    assert caps.monitoring is True and caps.recording is True and caps.chat is False
+    assert caps.monitoring is True and caps.recording is True and caps.chat is True
 
 
 def test_unknown_handle_stays_unknown_and_is_not_looked_up_every_poll():

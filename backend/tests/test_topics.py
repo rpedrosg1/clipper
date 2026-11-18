@@ -75,6 +75,10 @@ class FakeTopics:
     async def search_categories(self, query, first=10):
         return [{"id": "32982", "name": "Grand Theft Auto V", "box_art_url": "https://x/a.jpg"}]
 
+    async def top_categories(self, first=12):
+        return [{"id": "509658", "name": "Just Chatting", "box_art_url": "https://x/j.jpg"},
+                {"id": "32982", "name": "Grand Theft Auto V", "box_art_url": "https://x/a.jpg"}][:first]
+
     async def top_streams(self, game_id, first=3, language=None):
         self.calls.append((game_id, first, language))
         from app.platforms.twitch import TwitchAdapter
@@ -196,3 +200,49 @@ def test_search_puts_the_exact_name_first():
 
     found = run(twitch_with(handler).search_categories("grand theft auto vi"))
     assert [c["id"] for c in found] == ["2", "1"]
+
+
+def test_top_categories_uses_get_top_games_and_keeps_twitch_order():
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200, json={"data": [
+            {"id": "509658", "name": "Just Chatting", "box_art_url": "https://x/{width}x{height}.jpg", "igdb_id": ""},
+            {"id": "32982", "name": "Grand Theft Auto V", "box_art_url": "", "igdb_id": "1020"},
+        ]})
+
+    found = run(twitch_with(handler).top_categories(first=2))
+    assert seen[0].url.path == "/helix/games/top" and seen[0].url.params["first"] == "2"
+    assert found == [{"id": "509658", "name": "Just Chatting", "box_art_url": "https://x/144x192.jpg"},
+                     {"id": "32982", "name": "Grand Theft Auto V", "box_art_url": None}]
+
+
+def test_popular_categories_endpoint(topics_client):
+    assert [c["name"] for c in topics_client.get("/api/topics/popular").json()] == [
+        "Just Chatting", "Grand Theft Auto V"]
+
+
+def test_popular_requires_a_real_twitch_integration(client):
+    assert client.get("/api/topics/popular").status_code == 409
+
+
+@pytest.mark.parametrize("path", ["/api/topics/search?q=gta", "/api/topics/popular"])
+def test_twitch_refusals_become_clear_errors(client, app, path):
+    from app.platforms.base import PlatformUnavailable, RateLimited
+
+    class Refusing(FakeTopics):
+        error = RateLimited(30)
+
+        async def search_categories(self, query, first=10):
+            raise self.error
+
+        async def top_categories(self, first=12):
+            raise self.error
+
+    fake = Refusing()
+    app.state.adapters["twitch"] = fake
+    r = client.get(path)
+    assert r.status_code == 429 and r.headers["retry-after"] == "30"
+    fake.error = PlatformUnavailable("down")
+    assert client.get(path).status_code == 502

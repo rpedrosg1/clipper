@@ -55,10 +55,12 @@ class Settings(BaseSettings):
     detection_before_seconds: int = 40           # clip window before the peak
     detection_after_seconds: int = 15            # clip window after the peak
     detection_engagement_threshold: float = 0.45
-    detection_weight_chat: float = 0.5
-    detection_weight_audio: float = 0.3
-    detection_weight_emotes: float = 0.2
+    detection_weight_chat: float = 0.35
+    detection_weight_audio: float = 0.4
+    detection_weight_emotes: float = 0.25
+    detection_audio_lookback_seconds: int = 20   # an audio peak this recent still backs up a chat reaction
     detection_merge_gap_seconds: int = 30
+    detection_chat_wait_seconds: int = 150       # wait this long for chat counts (YouTube chat arrives in batches)
     moments_keep_days: int = 7                  # retention of moment videos
     moments_max_total_gb: float = 10.0
     detection_chat_offset_seconds: int = 0      # chat reacts this many seconds after the video moment
@@ -66,7 +68,10 @@ class Settings(BaseSettings):
     # YouTube Data API v3 (API key, public data; https://console.cloud.google.com)
     youtube_api_key: SecretStr | None = None
     youtube_poll_seconds: int = 300              # quota: ~1 unit per channel per poll
-    youtube_daily_quota: int = 9000              # stay under Google's default 10,000 units/day
+    youtube_daily_quota: int = 5000              # monitoring; with the chat budget stays under Google's 10,000/day
+    youtube_chat_daily_quota: int = 4500         # chat reads cost 5 units each
+    youtube_chat_min_poll_seconds: int = 30
+    youtube_chat_max_poll_seconds: int = 120
 
     # Twitch (app access token via client credentials; https://dev.twitch.tv/console)
     twitch_client_id: str | None = None

@@ -13,6 +13,9 @@ const LANGUAGES: { code: string | null; label: string }[] = [
   { code: 'de', label: 'Alemão' },
 ];
 
+const MIN_QUERY = 2;
+const DEBOUNCE_MS = 250; // wait for a pause in typing: Twitch rate-limits requests
+
 @Component({
   selector: 'app-topics',
   imports: [RouterLink],
@@ -31,47 +34,68 @@ const LANGUAGES: { code: string | null; label: string }[] = [
       <div class="banner ok" role="status">{{ notice() }}</div>
     }
 
-    <form class="add-form" (submit)="search($event, q.value)">
-      <label class="field" style="flex:1; min-width:16rem">
-        <span>Procurar jogo ou categoria na Twitch</span>
-        <input #q type="text" role="searchbox" name="q" required maxlength="100" placeholder="ex.: Grand Theft Auto, Just Chatting" autocomplete="off" />
-      </label>
-      <button class="btn primary" type="submit" [disabled]="searching()">{{ searching() ? 'A procurar…' : 'Procurar' }}</button>
-    </form>
-
-    @if (results(); as rs) {
-      @if (rs.length) {
-        <div class="topic-results">
-          <div class="topic-options">
-            <label>Quantos streamers do top:
-              <select #n (change)="topN.set(+n.value)">
-                @for (k of [1, 3, 5, 10]; track k) { <option [value]="k" [selected]="k === topN()">{{ k }}</option> }
-              </select>
-            </label>
-            <label>Língua:
-              <select #lang (change)="language.set(lang.value || null)">
-                @for (l of languages; track l.label) { <option [value]="l.code ?? ''">{{ l.label }}</option> }
-              </select>
-            </label>
-            <label><input type="checkbox" #auto (change)="autoAdd.set(auto.checked)" /> Monitorizar o top automaticamente</label>
-          </div>
-          <ul class="cat-list">
-            @for (c of rs; track c.id) {
-              <li>
-                @if (c.box_art_url) { <img [src]="c.box_art_url" alt="" width="36" height="48" loading="lazy" /> }
+    <div class="add-form topic-search">
+      <div class="combo">
+        <label class="field">
+          <span>Procurar jogo ou categoria na Twitch</span>
+          <input type="text" role="combobox" name="q" maxlength="100" autocomplete="off"
+                 placeholder="Começa a escrever, ex.: Grand Theft Auto"
+                 aria-autocomplete="list" aria-controls="cat-options" [attr.aria-expanded]="open()"
+                 [attr.aria-activedescendant]="active() >= 0 ? 'cat-' + active() : null"
+                 [value]="query()" (input)="onType($any($event.target).value)" (keydown)="onKey($event)"
+                 (focus)="onFocus()" (blur)="open.set(false)" />
+        </label>
+        @if (open()) {
+          <ul id="cat-options" class="combo-list" role="listbox" aria-label="Sugestões">
+            @for (c of suggestions(); track c.id; let i = $index) {
+              <li [id]="'cat-' + i" role="option" [class.active]="i === active()" [class.off]="isFollowed(c.id)"
+                  [attr.aria-selected]="i === active()" [attr.aria-disabled]="isFollowed(c.id)"
+                  (mousedown)="$event.preventDefault()" (mouseenter)="active.set(i)" (click)="follow(c)">
+                @if (c.box_art_url) { <img [src]="c.box_art_url" alt="" width="27" height="36" loading="lazy" /> }
                 <span class="cat-name">{{ c.name }}</span>
-                @if (isFollowed(c.id)) {
-                  <span class="pill on">Já segues</span>
-                } @else {
-                  <button class="btn small primary" type="button" [disabled]="busy()" (click)="follow(c)">Seguir</button>
-                }
+                @if (isFollowed(c.id)) { <span class="pill on">Já segues</span> }
+                @else { <span class="muted subline">Seguir</span> }
+              </li>
+            } @empty {
+              <li class="muted combo-note" role="presentation">
+                {{ searchError() || (searching() ? 'A procurar…' : 'Nenhum resultado para "' + query().trim() + '".') }}
               </li>
             }
           </ul>
-        </div>
-      } @else {
-        <p class="muted">Nenhuma categoria encontrada. Experimenta outro nome.</p>
-      }
+        }
+      </div>
+      <label class="field">
+        <span>Quantos do top</span>
+        <select #n (change)="topN.set(+n.value)">
+          @for (k of [1, 3, 5, 10]; track k) { <option [value]="k" [selected]="k === topN()">{{ k }}</option> }
+        </select>
+      </label>
+      <label class="field">
+        <span>Língua</span>
+        <select #lang (change)="language.set(lang.value || null)">
+          @for (l of languages; track l.label) { <option [value]="l.code ?? ''">{{ l.label }}</option> }
+        </select>
+      </label>
+      <label class="topic-auto"><input type="checkbox" #auto (change)="autoAdd.set(auto.checked)" /> Monitorizar o top automaticamente</label>
+    </div>
+
+    @if (popular().length) {
+      <h2 class="popular-title">Populares agora na Twitch</h2>
+      <p class="muted subline" style="margin-top:0">Ordenados por espectadores. Clica para seguir, com as opções acima.</p>
+      <ul class="popular">
+        @for (c of popular(); track c.id) {
+          <li>
+            <button type="button" [disabled]="busy() || isFollowed(c.id)" (click)="follow(c)"
+                    [attr.aria-label]="(isFollowed(c.id) ? 'Já segues ' : 'Seguir ') + c.name">
+              @if (c.box_art_url) { <img [src]="c.box_art_url" alt="" width="72" height="96" loading="lazy" /> }
+              <span class="popular-name">{{ c.name }}</span>
+              <span class="muted subline">{{ isFollowed(c.id) ? 'Já segues' : '+ Seguir' }}</span>
+            </button>
+          </li>
+        }
+      </ul>
+    } @else if (popularError()) {
+      <p class="muted">Não foi possível obter os temas populares: {{ popularError() }}</p>
     }
 
     @for (t of topics(); track t.id) {
@@ -145,7 +169,16 @@ const LANGUAGES: { code: string | null; label: string }[] = [
 export class TopicsPage implements OnInit {
   private api = inject(Api);
   protected topics = signal<Topic[]>([]);
-  protected results = signal<TopicCategory[] | null>(null);
+  protected popular = signal<TopicCategory[]>([]);
+  protected popularError = signal<string | null>(null);
+  protected query = signal('');
+  protected suggestions = signal<TopicCategory[]>([]);
+  protected searchError = signal<string | null>(null);
+  protected open = signal(false);
+  protected active = signal(-1);
+  private searchCache = new Map<string, TopicCategory[]>(); // retyping or deleting costs no Twitch request
+  private searchSeq = 0; // only the answer to the latest text is shown
+  private debounce?: ReturnType<typeof setTimeout>;
   protected error = signal<string | null>(null);
   protected notice = signal<string | null>(null);
   protected loaded = signal(false);
@@ -158,11 +191,23 @@ export class TopicsPage implements OnInit {
 
   constructor() {
     const timer = setInterval(() => void this.load(), 60_000); // the worker refreshes every 5 min
-    inject(DestroyRef).onDestroy(() => clearInterval(timer));
+    inject(DestroyRef).onDestroy(() => {
+      clearInterval(timer);
+      clearTimeout(this.debounce);
+    });
   }
 
   async ngOnInit(): Promise<void> {
+    void this.loadPopular();
     await this.load();
+  }
+
+  private async loadPopular(): Promise<void> {
+    try {
+      this.popular.set(await this.api.popularTopics());
+    } catch (e) {
+      this.popularError.set(errorMessage(e));
+    }
   }
 
   private async load(): Promise<void> {
@@ -181,28 +226,85 @@ export class TopicsPage implements OnInit {
   protected langLabel = (code: string | null) =>
     LANGUAGES.find((l) => l.code === code)?.label ?? (code ?? '').toUpperCase();
 
-  async search(event: Event, q: string): Promise<void> {
-    event.preventDefault();
-    if (!q.trim()) return;
-    this.searching.set(true);
-    this.error.set(null);
-    try {
-      this.results.set(await this.api.searchTopics(q.trim()));
-    } catch (e) {
-      this.error.set(errorMessage(e));
-    } finally {
+  // ------------------------------------------------- suggestions while typing
+  onType(value: string): void {
+    this.query.set(value);
+    this.active.set(-1);
+    this.searchError.set(null);
+    clearTimeout(this.debounce);
+    const seq = ++this.searchSeq;
+    const q = value.trim().toLowerCase();
+    if (q.length < MIN_QUERY) {
       this.searching.set(false);
+      this.suggestions.set([]);
+      this.open.set(false);
+      return;
+    }
+    this.open.set(true);
+    const cached = this.searchCache.get(q);
+    if (cached) {
+      this.searching.set(false);
+      this.suggestions.set(cached);
+      return;
+    }
+    this.searching.set(true);
+    this.debounce = setTimeout(() => void this.fetchSuggestions(q, seq), DEBOUNCE_MS);
+  }
+
+  private async fetchSuggestions(q: string, seq: number): Promise<void> {
+    try {
+      const found = await this.api.searchTopics(q);
+      this.searchCache.set(q, found);
+      if (seq === this.searchSeq) this.suggestions.set(found);
+    } catch (e) {
+      if (seq === this.searchSeq) {
+        this.suggestions.set([]);
+        this.searchError.set(errorMessage(e));
+      }
+    } finally {
+      if (seq === this.searchSeq) this.searching.set(false);
+    }
+  }
+
+  onFocus(): void {
+    if (this.query().trim().length >= MIN_QUERY) this.open.set(true);
+  }
+
+  onKey(event: KeyboardEvent): void {
+    const count = this.suggestions().length;
+    if (event.key === 'Escape') {
+      if (this.open()) event.preventDefault();
+      this.open.set(false);
+    } else if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault();
+      if (!this.open()) this.onFocus();
+      if (!count) return;
+      const step = event.key === 'ArrowDown' ? 1 : -1;
+      const from = this.active() < 0 && step < 0 ? 0 : this.active();
+      this.active.set((from + step + count) % count);
+      document.getElementById(`cat-${this.active()}`)?.scrollIntoView({ block: 'nearest' });
+    } else if (event.key === 'Enter') {
+      event.preventDefault();
+      const c = this.open() ? this.suggestions()[this.active()] : undefined;
+      if (c) void this.follow(c);
     }
   }
 
   async follow(c: TopicCategory): Promise<void> {
+    if (this.busy() || this.isFollowed(c.id)) return;
     await this.run(async () => {
       const t = await this.api.createTopic({
         category_id: c.id, name: c.name, box_art_url: c.box_art_url,
         top_n: this.topN(), language: this.language(), auto_add: this.autoAdd(),
       });
       this.topics.update((ts) => [...ts, t]);
-      this.results.set(null);
+      clearTimeout(this.debounce);
+      this.searchSeq++;
+      this.query.set('');
+      this.suggestions.set([]);
+      this.open.set(false);
+      this.active.set(-1);
+      this.searching.set(false);
       this.notice.set(`A seguir ${t.name}.`);
     });
   }

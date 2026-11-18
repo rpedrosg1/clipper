@@ -55,9 +55,9 @@ class YouTubeAdapter:
     capabilities = Capabilities(
         monitoring=True,
         recording=True,
-        chat=False,
+        chat=True,
         note="Monitorização pela YouTube Data API v3 (quota diária limitada: verificação a cada poucos minutos); "
-        "gravação via Streamlink. Chat ainda não implementado.",
+        "gravação via Streamlink; chat lido em lotes com a mesma chave, sem contas a ligar.",
     )
 
     def __init__(

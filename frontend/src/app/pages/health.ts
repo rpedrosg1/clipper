@@ -85,6 +85,28 @@ const STATUS_TONE: Record<string, string> = { ok: 'ok', idle: '', error: 'bad', 
           }
         </dd>
 
+        <dt>Chat do YouTube</dt>
+        <dd>
+          @if (!h.chat_youtube.available) {
+            <span class="muted">Precisa de YOUTUBE_API_KEY no .env.</span>
+          } @else if (!h.chat_youtube.running) {
+            <span class="who"><span class="tally bad"></span>Leitor parado</span>
+          } @else {
+            <span class="who"><span class="tally" [class.ok]="h.chat_youtube.channels > 0 && !h.chat_youtube.paused"
+                                     [class.warn]="h.chat_youtube.paused"></span>
+              {{ h.chat_youtube.paused ? 'Em pausa' : h.chat_youtube.channels ? 'A ler' : 'Em espera' }}
+              <span class="muted">· {{ h.chat_youtube.channels }} canais</span>
+            </span>
+            <div class="muted">
+              Quota de hoje: {{ h.chat_youtube.units_used }} de {{ h.chat_youtube.daily_units }} unidades.
+              @if (h.chat_youtube.channels) { Lê a cada {{ h.chat_youtube.poll_seconds }} s; os momentos destes diretos chegam até 2–3 min depois. }
+            </div>
+          }
+          @if (h.chat_youtube.last_error) {
+            <div class="muted">{{ h.chat_youtube.last_error }}</div>
+          }
+        </dd>
+
         <dt>Buffer</dt>
         <dd>
           <div class="meter" [class.hot]="bufferPercent(h) > 85" role="img" [attr.aria-label]="bufferPercent(h) + '% do limite'">

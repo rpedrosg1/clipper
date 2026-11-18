@@ -255,3 +255,30 @@ def test_footage_retention_by_age_then_by_total_size(env):
         gone = s.get(DetectedEvent, a_id)
         assert gone.footage_path is None and "retenção" in gone.error
         assert s.get(DetectedEvent, c_id).footage_path == str(c)
+
+
+def test_detector_waits_for_chat_that_arrives_in_batches(env):
+    from app.chat.store import ChatStore
+
+    store = ChatStore(env.root / "chat")
+    store.write(str(env.ids.streamer), _chat_rows(range(0, 5)))  # chat is being read, but only up to 5 s
+    for i in range(4):
+        write_segment(env.buf, T0 + timedelta(seconds=SEG * i))
+    worker = env.make(startup_lookback_seconds=600, chat=store, chat_wait_seconds=150)
+    run(worker.tick(T0 + timedelta(seconds=45)))
+    assert env.measured == []  # first segment ends at 10 s: its chat is not there yet
+
+    store.write(str(env.ids.streamer), _chat_rows(range(5, 20)))
+    run(worker.tick(T0 + timedelta(seconds=50)))
+    assert len(env.measured) == 2  # 0-10 s and 10-20 s are covered now
+
+
+def test_detector_stops_waiting_for_chat_after_the_limit(env):
+    from app.chat.store import ChatStore
+
+    store = ChatStore(env.root / "chat")
+    store.write(str(env.ids.streamer), _chat_rows(range(0, 5)))
+    for i in range(3):
+        write_segment(env.buf, T0 + timedelta(seconds=SEG * i))
+    run(env.make(startup_lookback_seconds=600, chat=store, chat_wait_seconds=30).tick(T0 + timedelta(seconds=45)))
+    assert env.measured  # the video is analysed anyway, with the signals it has

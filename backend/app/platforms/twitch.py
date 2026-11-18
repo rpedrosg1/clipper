@@ -9,6 +9,8 @@ Validated against the official docs on 2026-11-16:
   first (max 100) filters; "The list is in descending order by the number of viewers watching the stream."
 - https://dev.twitch.tv/docs/api/reference/search (GET /helix/search/categories: query, first max 100;
   prefix/word match, case insensitive; app access token works)
+- https://dev.twitch.tv/docs/api/reference/games (GET /helix/games/top: first max 100; "sorted by the number
+  of viewers, with the most popular first"; no viewer count in the response)
 - https://dev.twitch.tv/docs/api/guide/ (token-bucket rate limit, 429 + Ratelimit-Reset epoch;
   on 503 retry once)
 
@@ -36,6 +38,7 @@ log = logging.getLogger("clipper.twitch")
 TOKEN_URL = "https://id.twitch.tv/oauth2/token"
 STREAMS_URL = "https://api.twitch.tv/helix/streams"
 SEARCH_CATEGORIES_URL = "https://api.twitch.tv/helix/search/categories"
+TOP_GAMES_URL = "https://api.twitch.tv/helix/games/top"
 BOX_ART_SIZE = ("144", "192")
 BATCH = 100  # documented maximum of user_login / user_id values per request
 _LOGIN = re.compile(r"^[a-z0-9_]{1,25}$")
@@ -173,15 +176,23 @@ class TwitchAdapter:
         return out
 
     # ------------------------------------------------------------ categories
-    async def search_categories(self, query: str, first: int = 10) -> list[dict]:
-        data = await self._helix_get(SEARCH_CATEGORIES_URL, [("query", query.strip()[:100]), ("first", str(first))])
+    @staticmethod
+    def _categories(data: list[dict]) -> list[dict]:
         w, h = BOX_ART_SIZE
-        found = [
+        return [
             {"id": c.get("id"), "name": c.get("name"),
              "box_art_url": (c.get("box_art_url") or "").replace("{width}", w).replace("{height}", h) or None}
             for c in data
             if c.get("id")
         ]
+
+    async def top_categories(self, first: int = 12) -> list[dict]:
+        """Most watched categories right now, most popular first (Twitch's order)."""
+        return self._categories(await self._helix_get(TOP_GAMES_URL, [("first", str(max(1, min(first, 100))))]))
+
+    async def search_categories(self, query: str, first: int = 10) -> list[dict]:
+        data = await self._helix_get(SEARCH_CATEGORIES_URL, [("query", query.strip()[:100]), ("first", str(first))])
+        found = self._categories(data)
         # The docs do not state an order (in practice the exact name can come last): exact match first,
         # then names starting with the query; otherwise Twitch's order (sort is stable).
         q = query.strip().lower()
@@ -216,4 +227,6 @@ class TwitchAdapter:
             stream_id=s.get("id"),
             started_at=datetime.fromisoformat(started.replace("Z", "+00:00")) if started else None,
             viewers=s.get("viewer_count"),
+            category_id=s.get("game_id") or None,  # empty string when the channel has no category
+            category_name=s.get("game_name") or None,
         )

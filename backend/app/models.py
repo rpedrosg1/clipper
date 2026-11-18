@@ -105,6 +105,8 @@ class Livestream(Base):
     title: Mapped[str | None] = mapped_column(String(300))
     peak_viewers: Mapped[int | None] = mapped_column(Integer)
     current_viewers: Mapped[int | None] = mapped_column(Integer)
+    category_id: Mapped[str | None] = mapped_column(String(64))  # game/category (Twitch), when known
+    category_name: Mapped[str | None] = mapped_column(String(200))
     started_at: Mapped[datetime] = mapped_column(UTCDateTime)
     ended_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     ended_reason: Mapped[str | None] = mapped_column(String(32))
@@ -198,6 +200,8 @@ class DetectedEvent(Base):
     engagement: Mapped[float] = mapped_column(Float)
     status: Mapped[str] = mapped_column(String(20), default=EventStatus.DETECTED.value)
     footage_path: Mapped[str | None] = mapped_column(String(300))  # raw window copied out of the buffer
+    category_id: Mapped[str | None] = mapped_column(String(64))  # game/category (Twitch), when known
+    category_name: Mapped[str | None] = mapped_column(String(200))
     rating: Mapped[str | None] = mapped_column(String(8))  # good | bad | None (user feedback, for calibration)
     rating_note: Mapped[str | None] = mapped_column(String(300))
     rated_at: Mapped[datetime | None] = mapped_column(UTCDateTime)

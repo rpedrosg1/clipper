@@ -64,6 +64,7 @@ class DetectionWorker:
         startup_lookback_seconds: int = 60,
         chat: ChatStore | None = None,
         chat_offset_seconds: int = 0,
+        chat_wait_seconds: int = 150,
         footage_keep_days: int = 7,
         footage_max_bytes: int = 10 * 1024**3,
         notifier=None,
@@ -81,6 +82,8 @@ class DetectionWorker:
         self._tracks: dict[uuid.UUID, _Track] = {}
         self._chat = chat
         self._chat_offset = timedelta(seconds=chat_offset_seconds)
+        self._chat_wait = timedelta(seconds=chat_wait_seconds)
+        self._tick_at: datetime | None = None
         self._footage_keep = timedelta(days=footage_keep_days)
         self._footage_max = footage_max_bytes
         self._last_prune: datetime | None = None
@@ -109,7 +112,17 @@ class DetectionWorker:
                 track.detector.cfg = cfg  # baselines are kept; only scoring changes
         self._chat_offset = timedelta(seconds=saved.chat_offset_seconds)
 
+    def _chat_ready(self, track: _Track, seg_end: datetime) -> bool:
+        """False while the chat of this segment is expected soon (YouTube chat is read in batches)."""
+        if self._chat is None or self._tick_at is None or self._tick_at - seg_end >= self._chat_wait:
+            return True
+        latest = self._chat.latest(str(track.streamer_id))
+        if latest is None or self._tick_at - latest > timedelta(minutes=5):
+            return True  # this channel's chat is not being read: do not hold the video back
+        return latest >= seg_end + self._chat_offset - timedelta(seconds=1)
+
     async def tick(self, now: datetime) -> None:
+        self._tick_at = now
         with self._sf() as s:
             self._apply_saved_settings(s)
             rows = s.execute(
@@ -177,9 +190,12 @@ class DetectionWorker:
         if active and segs:
             segs = segs[:-1]  # still being written
         moments: list[Moment] = []
-        for seg in segs:
+        for i, seg in enumerate(segs):
             if seg.start < track.since or (track.last_start and seg.start <= track.last_start):
                 continue
+            seg_end = segs[i + 1].start if i + 1 < len(segs) else seg.start + timedelta(seconds=10)
+            if active and not self._chat_ready(track, seg_end):
+                break  # resumes here on a later tick
             try:
                 values = await asyncio.to_thread(self._loudness, seg.path)
             except Exception:  # one unreadable segment must not stop detection
@@ -233,6 +249,9 @@ class DetectionWorker:
             event.error = f"{type(exc).__name__}: {exc}"[:500]
             log.error("footage copy failed", extra={"event": str(event.id), "error": event.error})
         with self._sf() as s:
+            live = s.get(Livestream, livestream_id)
+            if live is not None:  # what the stream was showing when this moment was found
+                event.category_id, event.category_name = live.category_id, live.category_name
             s.add(event)
             s.commit()
         log.info("moment detected", extra={

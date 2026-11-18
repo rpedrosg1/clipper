@@ -59,10 +59,12 @@ class ChatAggregator:
         for k, v in counts.items():
             bucket[k] = bucket.get(k, 0) + v
 
-    def flush(self, now: datetime) -> dict[str, list[tuple[datetime, dict]]]:
+    def flush(self, now: datetime, channels: set[str] | None = None) -> dict[str, list[tuple[datetime, dict]]]:
         upto = _second(now)  # seconds < upto are finished
         out = {}
         for channel, cursor in self._cursor.items():
+            if channels is not None and channel not in channels:
+                continue
             buckets = self._buckets[channel]
             rows = []
             for sec in range(cursor, upto):

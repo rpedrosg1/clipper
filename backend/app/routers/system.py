@@ -12,6 +12,7 @@ from app.models import ACTIVE_RECORDING, Livestream, Recording, Streamer, System
 from app.platforms.simulated import PLATFORM_KEY
 from app.security import CurrentUser
 from app.chat.worker import HEARTBEAT_KEY as CHAT_HEARTBEAT_KEY
+from app.chat.youtube import HEARTBEAT_KEY as YOUTUBE_CHAT_HEARTBEAT_KEY
 from app.recording.manager import HEARTBEAT_KEY as RECORDER_HEARTBEAT_KEY
 from app.platforms.twitch_user import TwitchUserTokenStore
 from app.services.monitor import HEARTBEAT_KEY
@@ -72,7 +73,7 @@ def integrations(request: Request):
                 "recording": a.capabilities.recording,
                 "chat": a.capabilities.chat,
                 "note": a.capabilities.note,
-                # chat needs the user's own account connected (only Twitch today)
+                # only Twitch chat needs the user's own account connected
                 "chat_connected": chat_connected if name == "twitch" and a.capabilities.chat else None,
             }
             for name, a in adapters.items()
@@ -140,6 +141,15 @@ async def health(request: Request, session: Session = Depends(get_session)):
         chat.update(chat_hb.value)
         chat["running"] = age < 60
 
+    chat_youtube = {"available": request.app.state.adapters["youtube"].capabilities.chat, "running": False,
+                    "channels": 0, "units_used": 0, "daily_units": settings.youtube_chat_daily_quota,
+                    "poll_seconds": None, "paused": False, "last_error": None}
+    yt_hb = session.get(SystemConfiguration, YOUTUBE_CHAT_HEARTBEAT_KEY)
+    if yt_hb:
+        age = (datetime.now(timezone.utc) - datetime.fromisoformat(yt_hb.value["last_tick_at"])).total_seconds()
+        chat_youtube.update({k: v for k, v in yt_hb.value.items() if k in chat_youtube})
+        chat_youtube["running"] = age < 60
+
     media = Path(settings.media_dir)
     media.mkdir(parents=True, exist_ok=True)
     usage = shutil.disk_usage(media)
@@ -153,7 +163,8 @@ async def health(request: Request, session: Session = Depends(get_session)):
     if settings.simulation_enabled:
         row = session.get(SystemConfiguration, PLATFORM_KEY)
         sim_mode = (row.value if row else {}).get("mode", "ok")
-    return {"database": database, "redis": redis, "monitor": monitor, "recorder": recorder, "chat": chat, "disk": disk,
+    return {"database": database, "redis": redis, "monitor": monitor, "recorder": recorder, "chat": chat,
+            "chat_youtube": chat_youtube, "disk": disk,
             "simulation_enabled": settings.simulation_enabled, "simulation_mode": sim_mode}
 
 
@@ -222,6 +233,19 @@ def alerts(request: Request, session: Session = Depends(get_session)):
         cage = _age(chat.value if chat else None)
         if twitch_recording and (cage is None or cage > 60):
             add("chat_stopped", "warning", "O leitor de chat não está a correr: a deteção só usa o áudio.", "/saude")
+
+    if request.app.state.adapters["youtube"].capabilities.chat:
+        yt = session.get(SystemConfiguration, YOUTUBE_CHAT_HEARTBEAT_KEY)
+        youtube_recording = session.scalar(
+            select(func.count()).select_from(Recording).join(Streamer, Recording.streamer_id == Streamer.id)
+            .where(Streamer.platform == "youtube", Recording.status.in_(ACTIVE_RECORDING))
+        )
+        yage = _age(yt.value if yt else None)
+        if youtube_recording and (yage is None or yage > 60):
+            add("chat_stopped", "warning", "O leitor de chat do YouTube não está a correr: a deteção só usa o áudio.",
+                "/saude")
+        elif youtube_recording and yt.value.get("paused"):
+            add("youtube_chat_paused", "warning", yt.value.get("last_error") or "Chat do YouTube em pausa.", "/saude")
 
     media = Path(settings.media_dir)
     media.mkdir(parents=True, exist_ok=True)

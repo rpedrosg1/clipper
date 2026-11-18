@@ -11,6 +11,7 @@ from sqlalchemy.orm import Session
 
 from app.deps import audit, get_session
 from app.models import PermissionStatus, Streamer, Topic
+from app.platforms.base import PlatformError, RateLimited
 from app.routers.streamers import to_out
 from app.schemas import StreamerOut
 from app.security import CurrentUser
@@ -91,9 +92,25 @@ def _out(session: Session, topics: list[Topic]) -> list[TopicOut]:
     return out
 
 
+async def _from_twitch(call):
+    """Twitch refusing or failing is reported as such, never as an internal error."""
+    try:
+        return await call
+    except RateLimited as exc:
+        raise HTTPException(429, "A Twitch pediu para abrandar. Tenta daqui a pouco.",
+                            headers={"Retry-After": str(int(exc.retry_after))})
+    except PlatformError as exc:
+        raise HTTPException(502, "A Twitch não respondeu. Tenta daqui a pouco.") from exc
+
+
 @router.get("/search")
 async def search(request: Request, q: str = Query(min_length=1, max_length=100)):
-    return await _adapter(request).search_categories(q, first=10)
+    return await _from_twitch(_adapter(request).search_categories(q, first=8))
+
+
+@router.get("/popular")
+async def popular(request: Request):
+    return await _from_twitch(_adapter(request).top_categories(first=12))
 
 
 @router.get("", response_model=list[TopicOut])

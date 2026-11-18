@@ -3,7 +3,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router } from '@angular/router';
 import { Api } from '../api';
 import { Events } from '../events';
-import { Moment, MomentsSummary, Streamer } from '../models';
+import { Moment, MomentCategory, MomentsSummary, Streamer } from '../models';
 import { MomentsState } from '../moments-state';
 import { PLATFORM_LABEL, errorMessage, formatDateTime, formatRelative } from '../util';
 
@@ -26,6 +26,17 @@ const STATUS_LABEL: Record<string, string> = {
   FAILED: 'Falhou',
 };
 const SAFETY_REFRESH_MS = 30_000; // in case a real-time event was missed
+
+type MomentSort = 'recent' | 'engagement';
+const SORT_KEY = 'clipper.moments.sort';
+
+function savedSort(): MomentSort {
+  try {
+    return localStorage.getItem(SORT_KEY) === 'engagement' ? 'engagement' : 'recent';
+  } catch {
+    return 'recent';
+  }
+}
 
 @Component({
   selector: 'app-moments',
@@ -69,18 +80,27 @@ const SAFETY_REFRESH_MS = 30_000; // in case a real-time event was missed
       </label>
       <label class="field">
         <span>Avaliação</span>
-        <select (change)="rating.set($any($event.target).value); load()">
-          <option value="">Todas</option>
-          <option value="unrated">Por avaliar</option>
-          <option value="good">Bons</option>
-          <option value="bad">Maus</option>
+        <select (change)="setRating($any($event.target).value)">
+          <option value="unrated" [selected]="rating() === 'unrated'">Por avaliar</option>
+          <option value="" [selected]="rating() === ''">Todas</option>
+          <option value="good" [selected]="rating() === 'good'">Bons</option>
+          <option value="bad" [selected]="rating() === 'bad'">Maus</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Tema / jogo</span>
+        <select (change)="category.set($any($event.target).value); load()">
+          <option value="" [selected]="category() === ''">Todos</option>
+          @for (c of categories(); track c.id) {
+            <option [value]="c.id" [selected]="c.id === category()">{{ c.name }} ({{ c.count }}){{ c.followed ? ' · tema seguido' : '' }}</option>
+          }
         </select>
       </label>
       <label class="field">
         <span>Ordenar</span>
-        <select (change)="sort.set($any($event.target).value); load()">
-          <option value="recent">Mais recentes</option>
-          <option value="engagement">Maior pontuação</option>
+        <select (change)="setSort($any($event.target).value)">
+          <option value="recent" [selected]="sort() === 'recent'">Mais recentes</option>
+          <option value="engagement" [selected]="sort() === 'engagement'">Maior pontuação</option>
         </select>
       </label>
     </div>
@@ -101,9 +121,17 @@ const SAFETY_REFRESH_MS = 30_000; // in case a real-time event was missed
         <thead>
           <tr>
             <th>Streamer</th>
-            <th>Quando</th>
+            <th [attr.aria-sort]="sort() === 'recent' ? 'descending' : null">
+              <button class="th-sort" type="button" title="Ver primeiro os mais recentes" (click)="setSort('recent')">
+                Quando{{ sort() === 'recent' ? ' ↓' : '' }}
+              </button>
+            </th>
             <th>Tipo</th>
-            <th class="num">Pontuação</th>
+            <th class="num" [attr.aria-sort]="sort() === 'engagement' ? 'descending' : null">
+              <button class="th-sort" type="button" title="Ver primeiro os de maior pontuação" (click)="setSort('engagement')">
+                Pontuação{{ sort() === 'engagement' ? ' ↓' : '' }}
+              </button>
+            </th>
             <th>Sinais</th>
             <th>Vídeo</th>
             <th>Avaliação</th>
@@ -122,6 +150,13 @@ const SAFETY_REFRESH_MS = 30_000; // in case a real-time event was missed
               <td class="m-when" [attr.title]="date(m.event_at)">{{ relative(m.event_at) }}</td>
               <td>
                 {{ typeLabel(m.event_type) }}
+                @if (m.category_name) {
+                  <div class="m-topic">🎮&nbsp;{{ m.category_name }}
+                    @if (m.topic_followed) { <span class="pill on">tema seguido</span> }
+                  </div>
+                } @else if (m.discovered_via) {
+                  <div class="m-topic muted">Streamer via tema {{ m.discovered_via }}</div>
+                }
                 @if (m.status !== 'DETECTED') {
                   <div><span class="pill">{{ statusLabel(m.status) }}</span></div>
                 }
@@ -158,7 +193,16 @@ const SAFETY_REFRESH_MS = 30_000; // in case a real-time event was missed
           } @empty {
             <tr>
               <td colspan="7" class="muted">
-                {{ loaded() ? 'Ainda não há momentos. Só são analisados diretos que estão a ser gravados.' : 'A carregar…' }}
+                @if (!loaded()) {
+                  A carregar…
+                } @else if (rating() === 'unrated' && summary()?.total) {
+                  Não há momentos por avaliar{{ category() || streamerId() ? ' com estes filtros' : '' }}.
+                  <button class="link-btn" type="button" (click)="setRating('')">Ver todos</button>
+                } @else if (summary()?.total) {
+                  Nenhum momento com estes filtros.
+                } @else {
+                  Ainda não há momentos. Só são analisados diretos que estão a ser gravados.
+                }
               </td>
             </tr>
           }
@@ -172,7 +216,7 @@ const SAFETY_REFRESH_MS = 30_000; // in case a real-time event was missed
         <header class="player-head">
           <div>
             <h2 id="player-title" style="margin:0">{{ m.username }} · {{ typeLabel(m.event_type) }}</h2>
-            <div class="muted">{{ date(m.event_at) }} · pontuação {{ pct(m.engagement) }}</div>
+            <div class="muted">{{ date(m.event_at) }} · pontuação {{ pct(m.engagement) }}{{ m.category_name ? ' · ' + m.category_name : '' }}</div>
           </div>
           <button class="btn small" type="button" (click)="close()" aria-label="Fechar">✕ Fechar</button>
         </header>
@@ -216,8 +260,10 @@ export class Moments implements OnInit {
   protected streamers = signal<Streamer[]>([]);
   protected streamerId = signal('');
   protected livestreamId = signal('');
-  protected sort = signal<'recent' | 'engagement'>('recent');
-  protected rating = signal('');
+  protected sort = signal<MomentSort>(savedSort());
+  protected rating = signal('unrated'); // the to-do list by default; links to one streamer/stream show all
+  protected category = signal('');
+  protected categories = signal<MomentCategory[]>([]);
   protected summary = signal<MomentsSummary | null>(null);
   protected playing = signal<string | null>(null);
   /** Moments watched before the current one, in this player session (for "← Anterior"). */
@@ -246,6 +292,7 @@ export class Moments implements OnInit {
     const q = this.route.snapshot.queryParamMap;
     this.streamerId.set(q.get('streamer') ?? '');
     this.livestreamId.set(q.get('livestream') ?? '');
+    if (this.streamerId() || this.livestreamId()) this.rating.set(''); // "7 momentos ›" must show all 7
     try {
       this.streamers.set(await this.api.streamers());
     } catch (e) {
@@ -254,16 +301,34 @@ export class Moments implements OnInit {
     await this.load();
   }
 
+  setRating(value: string): void {
+    this.rating.set(value);
+    void this.load();
+  }
+
+  setSort(value: MomentSort): void {
+    if (value === this.sort()) return;
+    this.sort.set(value);
+    try {
+      localStorage.setItem(SORT_KEY, value);
+    } catch {
+      // storage unavailable: the choice just lasts until the page is closed
+    }
+    void this.load();
+  }
+
   async load(): Promise<void> {
     try {
-      const [rows, summary] = await Promise.all([
+      const [rows, summary, categories] = await Promise.all([
         this.api.moments({
           streamerId: this.streamerId() || undefined,
           livestreamId: this.livestreamId() || undefined,
           sort: this.sort(),
           rating: this.rating() || undefined,
+          category: this.category() || undefined,
         }),
         this.api.momentsSummary(),
+        this.api.momentCategories(),
       ]);
       if (this.known === null) {
         this.known = new Set(rows.map((r) => r.id));
@@ -274,7 +339,9 @@ export class Moments implements OnInit {
           this.fresh.update((s) => new Set([...s, ...arrived]));
         }
       }
-      this.rows.set(rows);
+      // With the player open the list stays put: rated moments must not vanish under it (reloaded on close).
+      if (!this.playing()) this.rows.set(rows);
+      this.categories.set(categories);
       this.summary.set(summary);
       this.momentsState.unrated.set(summary.unrated);
       this.now.set(Date.now());
@@ -307,6 +374,7 @@ export class Moments implements OnInit {
     this.releaseVideo();
     this.playing.set(null);
     this.history.set([]);
+    void this.load(); // what was rated meanwhile leaves the "Por avaliar" list
   }
 
   /** Back to the moment watched before this one (e.g. to change a rating given by mistake). */
@@ -391,6 +459,7 @@ export class Moments implements OnInit {
     try {
       const updated = await this.api.rateMoment(m.id, next);
       this.rows.update((rows) => rows.map((r) => (r.id === m.id ? updated : r)));
+      if (!this.playing()) void this.load();
       const summary = await this.api.momentsSummary();
       this.summary.set(summary);
       this.momentsState.unrated.set(summary.unrated);

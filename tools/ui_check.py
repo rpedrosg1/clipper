@@ -1,7 +1,8 @@
 """UI regression check: drives headless Chrome (DevTools protocol) against the running stack.
 
 Needs `docker compose up` running and Google Chrome installed. Uses an isolated temporary Chrome
-profile. Creates one temporary moment to check live updates and deletes it at the end.
+profile. Creates temporary moments (live updates, keyboard shortcuts) and deletes them; it never
+changes the rating of a real moment, because someone may be using the app at the same time.
 
 Usage (from the repo root):
   backend/.venv/bin/python tools/ui_check.py .env /tmp/ui-screens
@@ -44,6 +45,25 @@ with sf() as db:
         status='DETECTED', error='TESTE-UI'))
     db.commit()
 asyncio.run(make_bus(s.redis_url).publish('event.detected', {'id': 'ui-test'}))
+"""
+INSERT_SHORTCUT_MOMENT = """
+from datetime import datetime, timedelta, timezone
+from sqlalchemy import select
+from app.config import get_settings
+from app.db import make_engine, make_session_factory
+from app.models import DetectedEvent
+sf = make_session_factory(make_engine(get_settings().database_url))
+with sf() as db:
+    real = db.scalars(select(DetectedEvent).where(DetectedEvent.footage_path.is_not(None))).first()
+    if real is None:
+        print('none')
+    else:
+        now = datetime.now(timezone.utc)
+        e = DetectedEvent(streamer_id=real.streamer_id, platform=real.platform, event_at=now,
+            window_start=now - timedelta(seconds=40), window_end=now + timedelta(seconds=15), event_type='combined',
+            signals={}, confidence=0.5, engagement=0.99, status='DETECTED', error='TESTE-UI',
+            footage_path=real.footage_path)
+        db.add(e); db.commit(); print(e.id)
 """
 DELETE_TEST_MOMENT = """
 from sqlalchemy import delete
@@ -142,9 +162,20 @@ async def main():
             await p.goto(BASE + "/")
 
             badge = await p.js("document.querySelector('.nav .badge')?.innerText ?? null")
-            check(f"contador no menu (por avaliar = {badge})", badge is not None)
+            unrated = await p.js("fetch('/api/moments/summary').then(r => r.json()).then(s => s.unrated)")
+            check(f"contador no menu (por avaliar = {unrated}, mostra {badge})",
+                  badge == str(unrated) if unrated else badge is None)
+
+            rating_select = "[...document.querySelectorAll('main select')].find(s => s.querySelector('option[value=unrated]'))"
+
+            async def show_all_moments():  # the page opens on "Por avaliar", which may be empty
+                await p.js(f"(() => {{ const s = {rating_select}; s.value = ''; s.dispatchEvent(new Event('change')); }})()")
+                await asyncio.sleep(1.2)
 
             await p.goto(BASE + "/momentos", wait=3)
+            check("Momentos abre em 'Por avaliar'", await p.js(f"{rating_select}.value") == "unrated")
+            check("Momentos: filtro de tema/jogo", await p.js("[...document.querySelectorAll('main .field span')].some(s => s.innerText.includes('Tema'))"))
+            await show_all_moments()
             rows = await p.js("document.querySelectorAll('main tbody tr').length")
             check(f"lista de momentos ({rows} linhas)", rows and rows > 0)
             check("hora relativa ('há …' / 'agora')", await p.js("/há |agora/.test(document.querySelector('main tbody').innerText)"))
@@ -189,6 +220,19 @@ async def main():
             await p.key("Escape", "Escape", 27)
             await asyncio.sleep(0.5)
 
+            # sort by score from the column header, remembered after a reload
+            scores = "[...document.querySelectorAll('main tbody .m-score b')].map(b => parseInt(b.innerText))"
+            await p.js("[...document.querySelectorAll('main thead button')].find(b => b.innerText.includes('Pontuação')).click()")
+            await asyncio.sleep(1.2)
+            values = await p.js(scores)
+            check("Momentos: clicar em Pontuação ordena do maior para o menor", values == sorted(values, reverse=True))
+            await p.goto(BASE + "/momentos")
+            check("Momentos: ordenação lembrada depois de recarregar",
+                  await p.js("document.querySelector('main thead th[aria-sort]').innerText.includes('Pontuação')"))
+            await show_all_moments()
+            await p.js("[...document.querySelectorAll('main thead button')].find(b => b.innerText.includes('Quando')).click()")
+            await asyncio.sleep(1.2)
+
             # ← Anterior: back to the moment watched before (no rating is changed)
             await open_first()
             src = "document.querySelector('dialog.player video')?.getAttribute('src')"
@@ -216,28 +260,29 @@ async def main():
             subprocess.run(["docker", "compose", "exec", "-T", "detector", "python", "-c", DELETE_TEST_MOMENT],
                            cwd=str(pathlib.Path(__file__).resolve().parent.parent), check=True, capture_output=True)
 
-            # keyboard shortcuts (the rating is put back afterwards, so calibration data is untouched)
-            target = await p.js("""fetch('/api/moments?rating=unrated&limit=200').then(r => r.json())
-              .then(ms => ms.find(m => m.has_footage)?.id ?? null)""")
+            # keyboard shortcuts: only ever on a temporary moment, so real ratings are never touched
+            repo = str(pathlib.Path(__file__).resolve().parent.parent)
+            made = subprocess.run(["docker", "compose", "exec", "-T", "detector", "python", "-c", INSERT_SHORTCUT_MOMENT],
+                                  cwd=repo, check=True, capture_output=True, text=True).stdout.strip().splitlines()
+            target = made[-1] if made and made[-1] != "none" else None
             if target:
-                check("dicas de atalhos visíveis na página", await p.js("document.body.innerText.includes('ir para o pico')"))
-                await p.js(f"""(() => {{ const rows = [...document.querySelectorAll('main tbody tr')];
-                  const btn = rows.flatMap(r => [...r.querySelectorAll('button')]).find(b => b.innerText.includes('Ver'));
-                  btn.click(); }})()""")
-                await asyncio.sleep(1.2)
-                opened = await p.js("document.querySelector('#player-title')?.closest('dialog') && document.querySelector('dialog.player').open")
-                current = await p.js("""fetch('/api/moments?limit=200').then(r => r.json())""")
-                await p.key("b", "KeyB", 66)
-                await asyncio.sleep(1.5)
-                after = await p.js("fetch('/api/moments?limit=200').then(r => r.json())")
-                changed = [m for m in after if m["rating"] == "good" and
-                           next(x for x in current if x["id"] == m["id"])["rating"] is None]
-                check("atalho B avalia o momento aberto como bom", opened and len(changed) == 1)
-                for m in changed:  # restore
-                    await p.js(f"""fetch('/api/moments/{m['id']}', {{method: 'PATCH', headers: {{'Content-Type': 'application/json'}},
-                      body: JSON.stringify({{rating: null}})}}).then(r => r.status)""")
-                await p.key("Escape", "Escape", 27)
-                await asyncio.sleep(0.5)
+                try:
+                    await p.goto(BASE + "/momentos")
+                    check("dicas de atalhos visíveis na página", await p.js("document.body.innerText.includes('ir para o pico')"))
+                    await open_first()
+                    on_target = await p.js("document.querySelector('dialog.player video')?.getAttribute('src') ?? ''")
+                    on_target = target in on_target
+                    if on_target:  # another moment may have arrived first: then no key is pressed
+                        await p.key("b", "KeyB", 66)
+                        await asyncio.sleep(1.5)
+                    rating = await p.js(f"""fetch('/api/moments?limit=200').then(r => r.json())
+                      .then(ms => ms.find(m => m.id === '{target}')?.rating ?? null)""")
+                    check("atalho B avalia o momento aberto como bom", on_target and rating == "good")
+                    await p.key("Escape", "Escape", 27)
+                    await asyncio.sleep(0.5)
+                finally:
+                    subprocess.run(["docker", "compose", "exec", "-T", "detector", "python", "-c", DELETE_TEST_MOMENT],
+                                   cwd=repo, check=True, capture_output=True)
 
             await p.goto(BASE + "/definicoes")
             check("Definições: limiar e pesos editáveis",
@@ -254,13 +299,23 @@ async def main():
 
             await p.goto(BASE + "/temas")
             check("menu tem 'Temas e jogos'", await p.js("[...document.querySelectorAll('nav a')].some(a => a.innerText.includes('Temas'))"))
-            await p.js("""(() => { const i = document.querySelector('main input[role=searchbox]');
-              i.value = 'Grand Theft Auto VI'; i.dispatchEvent(new Event('input'));
-              document.querySelector('main form button[type=submit]').click(); })()""")
-            await asyncio.sleep(3)
-            first_cat = await p.js("document.querySelector('.cat-list .cat-name')?.innerText ?? null")
-            check(f"Temas: pesquisa na Twitch, nome exato primeiro ({first_cat})", first_cat == "Grand Theft Auto VI")
+            check("Temas: populares reais da Twitch", await p.js("document.querySelectorAll('.popular button').length") > 0)
+            followed = "fetch('/api/topics').then(r => r.json()).then(ts => ts.filter(t => t.name === 'Grand Theft Auto VI').length)"
+            before_topics = await p.js(followed)  # only this topic: someone may be using the app meanwhile
+            await p.js("""(() => { const i = document.querySelector('main input[role=combobox]'); i.focus();
+              i.value = 'Grand Theft Auto VI'; i.dispatchEvent(new Event('input', {bubbles: true})); })()""")
+            await asyncio.sleep(2)
+            first_cat = await p.js("document.querySelector('.combo-list .cat-name')?.innerText ?? null")
+            check(f"Temas: sugestões ao escrever, nome exato primeiro ({first_cat})", first_cat == "Grand Theft Auto VI")
+            await p.key("ArrowDown", "ArrowDown", 40)
+            await asyncio.sleep(0.2)
+            check("Temas: setas escolhem a sugestão", await p.js("document.querySelector('.combo-list li.active .cat-name')?.innerText ?? null") == first_cat)
             await p.shot("8-temas.png")
+            await p.key("Escape", "Escape", 27)
+            await asyncio.sleep(0.2)
+            check("Temas: Esc fecha as sugestões sem seguir nada",
+                  not await p.js("!!document.querySelector('.combo-list')")
+                  and await p.js(followed) == before_topics)
 
             await p.goto(BASE + "/diretos")
             link = await p.js("[...document.querySelectorAll('main tbody a')].find(a => a.innerText.includes('momento'))?.getAttribute('href') ?? null")
@@ -275,6 +330,7 @@ async def main():
 
             # opening and closing many videos must not starve the page of connections
             await p.goto(BASE + "/momentos", wait=3)
+            await show_all_moments()
             for _ in range(8):
                 await p.js("[...document.querySelectorAll('main tbody button')].find(b => b.innerText.includes('Ver')).click()")
                 await asyncio.sleep(0.8)
@@ -287,6 +343,7 @@ async def main():
 
             await p.send("Emulation.setDeviceMetricsOverride", width=390, height=844, deviceScaleFactor=2, mobile=True)
             await p.goto(BASE + "/momentos", wait=2.5)
+            await show_all_moments()
             overflow = await p.js("document.documentElement.scrollWidth > window.innerWidth + 1")
             visible = None
             for _ in range(12):

@@ -91,7 +91,7 @@ def test_livestreams_count_moments_and_moments_filter_by_livestream(client, sess
 def test_detection_settings_default_from_env_then_editable(client, settings):
     d = client.get("/api/settings/detection").json()
     assert d["engagement_threshold"] == settings.detection_engagement_threshold
-    assert d["weights"] == {"chat_rate": 0.5, "audio_loudness": 0.3, "reaction_rate": 0.2}
+    assert d["weights"] == {"chat_rate": 0.35, "audio_loudness": 0.4, "reaction_rate": 0.25}
     new = {"engagement_threshold": 0.35, "chat_offset_seconds": 3,
            "weights": {"chat_rate": 0.6, "audio_loudness": 0.2, "reaction_rate": 0.2}}
     r = client.put("/api/settings/detection", json=new)

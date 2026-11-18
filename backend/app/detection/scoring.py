@@ -5,9 +5,14 @@ audio loudness (dB), emotes + laughs per second. Each signal is compared with th
 baseline (exponentially weighted mean/variance) and turned into a 0..1 score. The weighted
 average of the available signals is the engagement; agreement between signals is the confidence.
 Candidate seconds close together form one moment, reported once its window has closed.
+
+Default weights (2026-11-18): the first 12 rated moments were all bad ("nothing happened"), and all had
+a chat spike with a calm stream. Chat alone must therefore stay below the usual threshold: a moment
+needs chat plus reactions, or chat plus something audible in the stream.
 """
 
 import math
+from collections import deque
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 
@@ -47,12 +52,13 @@ class Baseline:
 
 @dataclass(frozen=True)
 class DetectorConfig:
-    weights: dict = field(default_factory=lambda: {"chat_rate": 0.5, "audio_loudness": 0.3, "reaction_rate": 0.2})
+    weights: dict = field(default_factory=lambda: {"chat_rate": 0.35, "audio_loudness": 0.4, "reaction_rate": 0.25})
     z_low: float = 2.0  # below this, a signal scores 0
     z_high: float = 6.0  # at or above this, a signal scores 1
     active_score: float = 0.25  # a signal "agrees" when its score is above this
     engagement_threshold: float = 0.45
     merge_gap_seconds: int = 30  # candidates closer than this are the same moment
+    audio_lookback_seconds: int = 20  # chat reacts after the event: a recent audio peak still backs it up
     half_life_seconds: float = 300
     warmup_samples: int = 60
     min_std: dict = field(default_factory=lambda: {"chat_rate": 0.5, "audio_loudness": 0.5, "reaction_rate": 0.5})
@@ -86,6 +92,7 @@ class MomentDetector:
         self.cfg = config
         self._baselines: dict[str, Baseline] = {}
         self._cluster: list[_Candidate] = []
+        self._recent_audio: deque[tuple[datetime, dict]] = deque()
 
     def _baseline(self, name: str) -> Baseline:
         if name not in self._baselines:
@@ -108,6 +115,7 @@ class MomentDetector:
             # A spike must not become the new normal: clip what the baseline learns.
             base.update(min(value, base.mean + 3 * base.std) if base.ready else value)
 
+        self._use_recent_audio(at, signals)
         out = []
         if self._cluster and (at - self._cluster[-1].at).total_seconds() > self.cfg.merge_gap_seconds:
             out = self.flush()
@@ -116,6 +124,21 @@ class MomentDetector:
         if candidate:
             self._cluster.append(candidate)
         return out
+
+    def _use_recent_audio(self, at: datetime, signals: dict) -> None:
+        """Viewers react seconds after what they heard: judge chat against the loudest recent second."""
+        audio = signals.get("audio_loudness")
+        if audio is None:
+            return
+        self._recent_audio.append((at, audio))
+        oldest = at - timedelta(seconds=self.cfg.audio_lookback_seconds)
+        while self._recent_audio[0][0] < oldest:
+            self._recent_audio.popleft()
+        if len(signals) == 1:  # no chat data: nothing is reacting, audio stands for itself
+            return
+        best_at, best = max(self._recent_audio, key=lambda item: item[1]["score"])
+        if best["score"] > audio["score"]:
+            signals["audio_loudness"] = {**best, "lag_seconds": int((at - best_at).total_seconds())}
 
     def _evaluate(self, at: datetime, signals: dict) -> _Candidate | None:
         if not signals:

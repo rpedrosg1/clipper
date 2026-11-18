@@ -55,6 +55,19 @@ class ChatStore:
                     out[at] = row
         return out
 
+    def latest(self, channel: str) -> datetime | None:
+        """The newest second written for this channel, if any."""
+        directory = self._root / channel
+        if not directory.is_dir():
+            return None
+        for path in sorted(directory.glob("*.jsonl"), reverse=True):
+            for line in reversed(path.read_text().splitlines()):
+                try:
+                    return datetime.fromtimestamp(json.loads(line)["t"], timezone.utc)
+                except (ValueError, KeyError):
+                    continue  # torn write
+        return None
+
     def prune(self, keep_seconds: int, now: datetime) -> None:
         cutoff = now - timedelta(seconds=keep_seconds)
         if not self._root.is_dir():

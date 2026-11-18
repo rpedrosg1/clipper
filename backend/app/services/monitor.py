@@ -127,6 +127,8 @@ class Monitor:
                     title=(status.title or None),
                     peak_viewers=status.viewers,
                     current_viewers=status.viewers,
+                    category_id=status.category_id,
+                    category_name=status.category_name,
                     started_at=status.started_at or now,
                 )
                 s.add(live)
@@ -149,6 +151,7 @@ class Monitor:
                 log.info("stream started", extra={"streamer": st.username, "platform": st.platform})
             else:
                 st.is_live = True
+                live.category_id, live.category_name = status.category_id, status.category_name
                 if status.title and status.title != live.title:
                     live.title = status.title
                 if status.viewers is not None:
