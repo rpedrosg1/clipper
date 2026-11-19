@@ -13,6 +13,8 @@ import {
   Topic,
   TopicCategory,
   DetectionSettings,
+  Clip,
+  ClipCue,
   Moment,
   MomentCategory,
   MomentsSummary,
@@ -69,6 +71,24 @@ export class Api {
     firstValueFrom(this.http.patch<Moment>(`/api/moments/${id}`, { rating }));
   momentCategories = () => firstValueFrom(this.http.get<MomentCategory[]>('/api/moments/categories'));
   momentsSummary = () => firstValueFrom(this.http.get<MomentsSummary>('/api/moments/summary'));
+
+  requestClip = (momentId: string) => firstValueFrom(this.http.post<Clip>(`/api/moments/${momentId}/clip`, {}));
+  clips = (opts: { streamerId?: string; platform?: string; status?: string; dateFrom?: string; dateTo?: string; sort?: 'recent' | 'engagement' } = {}) => {
+    const q = new URLSearchParams({ limit: '200', sort: opts.sort ?? 'recent' });
+    if (opts.streamerId) q.set('streamer_id', opts.streamerId);
+    if (opts.platform) q.set('platform', opts.platform);
+    if (opts.status) q.set('status', opts.status);
+    if (opts.dateFrom) q.set('date_from', opts.dateFrom);
+    if (opts.dateTo) q.set('date_to', opts.dateTo);
+    return firstValueFrom(this.http.get<Clip[]>(`/api/clips?${q}`));
+  };
+  reviewClip = (id: string, status: 'READY_FOR_REVIEW' | 'APPROVED' | 'REJECTED') =>
+    firstValueFrom(this.http.patch<Clip>(`/api/clips/${id}`, { status }));
+  saveClipTexts = (id: string, texts: { title: string; caption: string; hashtags: string; background_blur: number; background_dim: number; subtitles?: ClipCue[] }) =>
+    firstValueFrom(this.http.patch<Clip>(`/api/clips/${id}`, texts));
+  renderClip = (id: string, retranscribe = false) =>
+    firstValueFrom(this.http.post<Clip>(`/api/clips/${id}/render`, { retranscribe }));
+  deleteClip = (id: string) => firstValueFrom(this.http.delete<void>(`/api/clips/${id}`));
 
   detectionSettings = () => firstValueFrom(this.http.get<DetectionSettings>('/api/settings/detection'));
   saveDetectionSettings = (body: DetectionSettings) =>

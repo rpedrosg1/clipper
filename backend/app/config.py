@@ -30,6 +30,7 @@ class Settings(BaseSettings):
     # Discord (outgoing webhook only)
     discord_webhook_url: str | None = None      # general: streams started/ended, recordings started
     discord_webhook_moments: str | None = None  # optional channel for detected moments (nothing sent if unset)
+    discord_webhook_clips: str | None = None    # optional channel for finished clips (nothing is sent if empty)
     discord_webhook_alerts: str | None = None   # optional channel for failures (falls back to the general one)
     dashboard_url: str = "http://localhost:4200"
 
@@ -49,6 +50,7 @@ class Settings(BaseSettings):
     recording_fail_after_seconds: int = 300      # no new footage for this long -> FAILED (notified)
     streamlink_path: str = "streamlink"
     ffmpeg_path: str = "ffmpeg"
+    ffprobe_path: str = "ffprobe"
 
     # Moment detection (python -m app.detector)
     detection_interval_seconds: int = 5
@@ -59,11 +61,26 @@ class Settings(BaseSettings):
     detection_weight_audio: float = 0.4
     detection_weight_emotes: float = 0.25
     detection_audio_lookback_seconds: int = 20   # an audio peak this recent still backs up a chat reaction
+    detection_audio_low_db: float = 6.0          # dB above the streamer's usual level where audio starts to count
+    detection_audio_high_db: float = 14.0        # ... and where it counts fully
     detection_merge_gap_seconds: int = 30
     detection_chat_wait_seconds: int = 150       # wait this long for chat counts (YouTube chat arrives in batches)
     moments_keep_days: int = 7                  # retention of moment videos
     moments_max_total_gb: float = 10.0
     detection_chat_offset_seconds: int = 0      # chat reacts this many seconds after the video moment
+
+    # Clips (1080x1920 H.264/AAC, made on request from good moments)
+    clip_crf: int = 20                           # lower = better quality and bigger files
+    clip_preset: str = "medium"                  # x264 preset: slower = smaller files for the same quality
+    clip_threads: int = 4
+    clip_audio_bitrate: str = "192k"
+    clip_background_blur: int = 12               # starting values of each new clip (4-40)
+    clip_background_dim: int = 8                 # percent (0-70)
+    clip_game_aliases: dict[str, list[str]] = {}  # more short game names for hashtags, as JSON
+    clip_subtitles_enabled: bool = True          # local speech recognition (free; model downloaded once)
+    clip_whisper_model: str = "small"
+    clips_max_total_gb: float = 20.0             # no new clips above this
+    clips_poll_seconds: int = 3
 
     # YouTube Data API v3 (API key, public data; https://console.cloud.google.com)
     youtube_api_key: SecretStr | None = None
@@ -84,7 +101,8 @@ class Settings(BaseSettings):
             raise ValueError("SECRET_KEY must have at least 32 characters")
         return v
 
-    @field_validator("discord_webhook_url", "discord_webhook_moments", "discord_webhook_alerts")
+    @field_validator("discord_webhook_url", "discord_webhook_moments", "discord_webhook_clips",
+                     "discord_webhook_alerts")
     @classmethod
     def _discord_url(cls, v: str | None, info) -> str | None:
         if not v:

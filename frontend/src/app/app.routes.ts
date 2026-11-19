@@ -13,6 +13,7 @@ export const routes: Routes = [
       { path: 'diretos', title: 'Diretos · Clipper', loadComponent: () => import('./pages/livestreams').then((m) => m.Livestreams) },
       { path: 'temas', title: 'Temas e jogos · Clipper', loadComponent: () => import('./pages/topics').then((m) => m.TopicsPage) },
       { path: 'momentos', title: 'Momentos · Clipper', loadComponent: () => import('./pages/moments').then((m) => m.Moments) },
+      { path: 'clips', title: 'Clips · Clipper', loadComponent: () => import('./pages/clips').then((m) => m.ClipsPage) },
       { path: 'definicoes', title: 'Definições · Clipper', loadComponent: () => import('./pages/settings').then((m) => m.SettingsPage) },
       { path: 'integracoes', title: 'Integrações · Clipper', loadComponent: () => import('./pages/integrations').then((m) => m.IntegrationsPage) },
       { path: 'saude', title: 'Saúde do sistema · Clipper', loadComponent: () => import('./pages/health').then((m) => m.HealthPage) },

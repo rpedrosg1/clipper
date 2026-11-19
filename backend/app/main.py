@@ -7,8 +7,9 @@ from app.logging_setup import setup_logging
 from app.crypto import Vault
 from app.platforms.registry import build_adapters
 from app.platforms.twitch_user import TwitchUserAuth
-from app.routers import auth, integrations, moments, settings as settings_router, streamers, system, topics
+from app.routers import auth, clips, integrations, moments, settings as settings_router, streamers, system, topics
 from app.security import Authenticator, FailureLimiter, csrf_guard
+from app.services.api_errors import ApiErrorMiddleware, ApiErrors
 from app.services.events import make_bus
 from app.services.notifier import DiscordNotifier
 
@@ -22,10 +23,13 @@ def create_app(settings: Settings | None = None, *, session_factory=None, bus=No
 
     app = FastAPI(title="Clipper", docs_url=None, redoc_url=None, dependencies=[Depends(csrf_guard)])
     app.state.settings = settings
+    app.state.api_errors = ApiErrors()
+    app.add_middleware(ApiErrorMiddleware, errors=app.state.api_errors)
     app.state.session_factory = session_factory
     app.state.bus = bus or make_bus(settings.redis_url)
     app.state.adapters = build_adapters(session_factory, settings)
     app.state.notifier = DiscordNotifier(settings.discord_webhook_url, moments_url=settings.discord_webhook_moments,
+                                         clips_url=settings.discord_webhook_clips,
                                          alerts_url=settings.discord_webhook_alerts)
     app.state.vault = Vault(settings.secret_key)
     app.state.twitch_user_auth = (
@@ -53,6 +57,7 @@ def create_app(settings: Settings | None = None, *, session_factory=None, bus=No
     app.include_router(streamers.router)
     app.include_router(system.router)
     app.include_router(moments.router)
+    app.include_router(clips.router)
     app.include_router(integrations.router)
     app.include_router(settings_router.router)
     app.include_router(topics.router)

@@ -1,0 +1,179 @@
+"""Turn a moment's footage into a vertical clip (1080x1920, H.264/AAC MP4) with ffmpeg.
+
+The whole picture stays visible and undistorted, centred over a blurred copy of itself: a centre crop
+of a 16:9 stream loses the facecam and most of the game. The blur is done at quarter size (much cheaper).
+"""
+
+import json
+import logging
+import shutil
+import subprocess
+from collections.abc import Callable
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+
+from app.clips.suggestions import suggest_hashtags, suggest_title
+from app.clips.subtitles import Cue, Transcript, cue_dict, group_cues, subtitle_top, title_bottom
+from app.clips.textlayer import Fonts, build_text_layer
+
+log = logging.getLogger("clipper.clips")
+
+
+class RenderError(RuntimeError):
+    pass
+
+
+@dataclass(frozen=True)
+class RenderConfig:
+    width: int = 1080
+    height: int = 1920
+    crf: int = 20
+    preset: str = "medium"
+    threads: int = 4
+    audio_bitrate: str = "192k"
+    background_blur: int = 12
+    background_dim: int = 8  # percent
+    fonts: Fonts = field(default_factory=Fonts)
+    game_aliases: dict = field(default_factory=dict)  # extra short names: {"game name": ["Tag"]}
+    timeout_seconds: int = 900
+    ffmpeg: str = "ffmpeg"
+    ffprobe: str = "ffprobe"
+
+
+@dataclass(frozen=True)
+class RenderResult:
+    duration_seconds: float
+    width: int
+    height: int
+    size_bytes: int
+    language: str | None = None
+    cues: list[dict] | None = None  # None: no speech recognition for this clip
+    subtitle_error: str | None = None
+    title: str | None = None  # suggested on the first transcription
+    hashtags: str | None = None
+
+
+@dataclass(frozen=True)
+class ClipJob:
+    """What the user decided for this clip."""
+
+    title: str | None = None
+    cues: list[dict] | None = None  # None: transcribe the speech
+    language: str | None = None
+    background_blur: int | None = None  # None: the configured default
+    background_dim: int | None = None
+    streamer: str | None = None  # with these, the first transcription also suggests title and hashtags
+    category: str | None = None
+    peak_seconds: float = 0
+
+
+def vertical_filter(width: int, height: int, with_text: bool = False, blur: int = 12, dim: int = 8) -> str:
+    text = ("[mid];[1:v]format=rgba[text];[mid][text]overlay=0:0:eof_action=pass" if with_text else "")
+    small = f"{width // 4}:{height // 4}"
+    return (
+        "[0:v]split=2[bg][fg];"
+        f"[bg]scale={small}:force_original_aspect_ratio=increase,crop={small},gblur=sigma={blur},"
+        f"scale={width}:{height},eq=brightness={-dim / 100:.2f}[back];"
+        f"[fg]scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos[front];"
+        f"[back][front]overlay=(W-w)/2:(H-h)/2,setsar=1{text},format=yuv420p[v]"
+    )
+
+
+def _or(value: int | None, default: int) -> int:
+    return default if value is None else value
+
+
+def background_preview(source: Path, at: float, cfg: RenderConfig, blur: int, dim: int) -> bytes:
+    """One frame of the clip layout (JPEG, half size), to judge the background without generating the clip."""
+    graph = vertical_filter(cfg.width, cfg.height, False, blur, dim) + f";[v]scale={cfg.width // 2}:-2[small]"
+    proc = subprocess.run(
+        [cfg.ffmpeg, "-hide_banner", "-loglevel", "error", "-ss", f"{at:.2f}", "-i", str(source), "-filter_complex",
+         graph, "-map", "[small]", "-frames:v", "1", "-c:v", "mjpeg", "-q:v", "4", "-f", "image2pipe", "-"],
+        capture_output=True, timeout=30,
+    )
+    if proc.returncode != 0 or not proc.stdout:
+        raise RenderError(f"ffmpeg failed: {proc.stderr.decode(errors='replace').strip()[-300:]}")
+    return proc.stdout
+
+
+def _probe(path: Path, cfg: RenderConfig) -> RenderResult:
+    proc = subprocess.run(
+        [cfg.ffprobe, "-v", "error", "-select_streams", "v:0", "-show_entries",
+         "stream=width,height:format=duration", "-of", "json", str(path)],
+        capture_output=True, text=True, timeout=60,
+    )
+    if proc.returncode != 0:
+        raise RenderError(f"ffprobe failed: {proc.stderr.strip()[-300:]}")
+    data = json.loads(proc.stdout)
+    stream = data["streams"][0]
+    return RenderResult(round(float(data["format"]["duration"]), 2), stream["width"], stream["height"],
+                        path.stat().st_size)
+
+
+def render_vertical(source: Path, out: Path, cfg: RenderConfig | None = None, text_layer: Path | None = None,
+                    blur: int | None = None, dim: int | None = None) -> RenderResult:
+    """Render to a temporary file and move it into place only once it is known to be good."""
+    cfg = cfg or RenderConfig()
+    source, out = Path(source), Path(out)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    part = out.with_suffix(".part.mp4")
+    cmd = [
+        cfg.ffmpeg, "-y", "-hide_banner", "-nostats", "-loglevel", "error", "-i", str(source),
+        *(["-f", "concat", "-safe", "0", "-i", str(text_layer)] if text_layer else []),
+        "-filter_complex", vertical_filter(cfg.width, cfg.height, bool(text_layer), _or(blur, cfg.background_blur),
+                                           _or(dim, cfg.background_dim)), "-map", "[v]", "-map", "0:a:0?",
+        "-c:v", "libx264", "-preset", cfg.preset, "-crf", str(cfg.crf), "-threads", str(cfg.threads),
+        "-c:a", "aac", "-b:a", cfg.audio_bitrate, "-ar", "48000", "-movflags", "+faststart", "-f", "mp4", str(part),
+    ]
+    try:
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, timeout=cfg.timeout_seconds)
+        except subprocess.TimeoutExpired as exc:
+            raise RenderError(f"ffmpeg took more than {cfg.timeout_seconds} s") from exc
+        if proc.returncode != 0:
+            raise RenderError(f"ffmpeg failed: {proc.stderr.strip()[-300:]}")
+        result = _probe(part, cfg)
+        part.replace(out)
+        return result
+    finally:
+        part.unlink(missing_ok=True)
+
+
+def make_clip(source: Path, out: Path, cfg: RenderConfig | None = None,
+              transcribe: Callable[[Path], Transcript] | None = None, job: ClipJob | None = None) -> RenderResult:
+    """The vertical clip with its title and subtitles. Speech recognition problems never block a clip."""
+    cfg = cfg or RenderConfig()
+    job = job or ClipJob()
+    source, out = Path(source), Path(out)
+    cues: list[Cue] = []
+    extra: dict = {}
+    if job.cues is not None:  # saved (possibly corrected by the user): never overwritten by a new transcription
+        cues = [Cue(float(c["start"]), float(c["end"]), c["text"], tuple(c.get("styles") or [])) for c in job.cues]
+        extra = {"language": job.language, "cues": job.cues}
+    elif transcribe is not None:
+        try:
+            transcript = transcribe(source)
+            cues = group_cues(transcript.words)
+            extra = {"language": transcript.language, "cues": [cue_dict(c) for c in cues]}
+        except Exception as exc:
+            extra = {"subtitle_error": f"{type(exc).__name__}: {exc}"[:300]}
+            log.warning("subtitles failed", extra={"clip": out.stem, "error": extra["subtitle_error"]})
+        if job.streamer:
+            said = [cue_dict(c) for c in cues]
+            extra["hashtags"] = suggest_hashtags(job.streamer, job.category, said, cfg.game_aliases)
+            if not job.title:
+                extra["title"] = suggest_title(said, job.peak_seconds, job.streamer, job.category, cfg.game_aliases)
+    title = job.title or extra.get("title")
+    background = {"blur": job.background_blur, "dim": job.background_dim}
+    if not cues and not title:
+        return replace(render_vertical(source, out, cfg, **background), **extra)
+    out.parent.mkdir(parents=True, exist_ok=True)
+    folder = out.with_suffix(".text")
+    try:
+        size = _probe(source, cfg)
+        layer = build_text_layer(cues, title, subtitle_top(size.width, size.height, cfg.width, cfg.height),
+                                 title_bottom(size.width, size.height, cfg.width, cfg.height), size.duration_seconds,
+                                 folder, cfg.fonts, cfg.width, cfg.height)
+        return replace(render_vertical(source, out, cfg, text_layer=layer, **background), **extra)
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)

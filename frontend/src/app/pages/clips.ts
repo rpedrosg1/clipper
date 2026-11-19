@@ -1,0 +1,775 @@
+import { Component, DestroyRef, ElementRef, OnInit, computed, inject, signal, viewChild } from '@angular/core';
+import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
+import { RouterLink } from '@angular/router';
+import { Api } from '../api';
+import { Events } from '../events';
+import { Clip, ClipCue, ClipStatus, Streamer, WordColor, WordStyle } from '../models';
+import { CLIP_STATUS_LABEL, PLATFORM_LABEL, errorMessage, formatBytes, formatDateTime, formatRelative } from '../util';
+
+const NEW_CUE_SECONDS = 2;
+const WORD_COLORS: { id: WordColor; label: string; hex: string }[] = [
+  { id: 'yellow', label: 'Amarelo', hex: '#FFE000' },
+  { id: 'green', label: 'Verde', hex: '#39E75F' },
+  { id: 'red', label: 'Vermelho', hex: '#FF4D4D' },
+  { id: 'blue', label: 'Azul', hex: '#4DC3FF' },
+  { id: 'pink', label: 'Rosa', hex: '#FF6FD8' },
+];
+const QUICK_EMOJI = ['😂', '🤣', '😱', '🔥', '💀', '👀', '😭', '🤯', '👏', '🚨'];
+const DEFAULT_BLUR = 12;
+const DEFAULT_DIM = 8;
+
+/** A subtitle being edited; `key` keeps each row in place while the times change. */
+type DraftCue = ClipCue & { key: number };
+type CueEdge = 'start' | 'end';
+
+const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
+
+@Component({
+  selector: 'app-clips',
+  imports: [RouterLink],
+  template: `
+    <h1>Clips</h1>
+    <p class="sub">
+      Vídeos verticais 1080×1920 gerados a partir dos momentos que marcaste como bons. Aprovar um clip só o marca como
+      aprovado: nada é publicado.
+    </p>
+
+    @if (error()) {
+      <div class="banner" role="alert">{{ error() }}</div>
+    }
+
+    <div class="add-form" style="padding-top:0">
+      <label class="field">
+        <span>Streamer</span>
+        <select (change)="streamerId.set($any($event.target).value); load()">
+          <option value="">Todos</option>
+          @for (s of streamers(); track s.id) {
+            <option [value]="s.id">{{ s.display_name || s.username }} ({{ platform(s.platform) }})</option>
+          }
+        </select>
+      </label>
+      <label class="field">
+        <span>Plataforma</span>
+        <select (change)="platformFilter.set($any($event.target).value); load()">
+          <option value="">Todas</option>
+          <option value="twitch">Twitch</option>
+          <option value="youtube">YouTube</option>
+        </select>
+      </label>
+      <label class="field">
+        <span>Estado</span>
+        <select (change)="status.set($any($event.target).value); load()">
+          <option value="">Todos</option>
+          @for (s of statuses; track s) {
+            <option [value]="s">{{ statusLabel(s) }}</option>
+          }
+        </select>
+      </label>
+      <label class="field">
+        <span>Desde</span>
+        <input type="date" (change)="dateFrom.set($any($event.target).value); load()" />
+      </label>
+      <label class="field">
+        <span>Até</span>
+        <input type="date" (change)="dateTo.set($any($event.target).value); load()" />
+      </label>
+      <label class="field">
+        <span>Ordenar</span>
+        <select (change)="sort.set($any($event.target).value); load()">
+          <option value="recent">Mais recentes</option>
+          <option value="engagement">Maior pontuação</option>
+        </select>
+      </label>
+    </div>
+
+    <div class="scroll">
+      <table class="clips-table">
+        <thead>
+          <tr>
+            <th>Streamer</th>
+            <th>Momento</th>
+            <th class="num">Pontuação</th>
+            <th>Estado</th>
+            <th>Vídeo</th>
+            <th>Rever</th>
+          </tr>
+        </thead>
+        <tbody>
+          @for (c of rows(); track c.id) {
+            <tr>
+              <td>
+                <span class="name">{{ c.username }}</span>
+                <div class="muted">{{ platform(c.platform) }}</div>
+              </td>
+              <td [attr.title]="date(c.start_at)">
+                {{ relative(c.start_at) }}
+                @if (c.category_name) {
+                  <div class="m-topic">🎮&nbsp;{{ c.category_name }}</div>
+                }
+              </td>
+              <td class="num"><b>{{ pct(c.engagement) }}</b></td>
+              <td>
+                <span class="pill" [class.on]="c.status === 'APPROVED'" [class.warn]="c.status === 'FAILED'"
+                      [class.live]="c.status === 'PROCESSING'">{{ statusLabel(c.status) }}</span>
+                @if (c.error) {
+                  <div class="muted">{{ c.error }}</div>
+                }
+                <div class="muted" [attr.title]="c.subtitle_error">{{ subtitleLabel(c) }}</div>
+              </td>
+              <td style="white-space:nowrap">
+                @if (c.has_video) {
+                  <button class="btn small" type="button" (click)="open(c)">▶ Ver</button>
+                  <div class="muted">{{ length(c) }} · {{ size(c) }}</div>
+                } @else if (c.status === 'FAILED') {
+                  <button class="btn small" type="button" (click)="retry(c)">Tentar de novo</button>
+                } @else {
+                  <span class="muted">—</span>
+                }
+              </td>
+              <td style="white-space:nowrap">
+                <button class="btn small" type="button" [class.primary]="c.status === 'APPROVED'"
+                        [attr.aria-pressed]="c.status === 'APPROVED'" [disabled]="!reviewable(c)"
+                        (click)="review(c, 'APPROVED')">Aprovar</button>
+                <button class="btn small" type="button" [class.danger]="c.status === 'REJECTED'"
+                        [attr.aria-pressed]="c.status === 'REJECTED'" [disabled]="!reviewable(c)"
+                        (click)="review(c, 'REJECTED')">Rejeitar</button>
+                <button class="btn small" type="button" title="Gerar este clip outra vez (por exemplo, para ter legendas)"
+                        aria-label="Gerar outra vez" [disabled]="!reviewable(c)" (click)="again(c)">🔄</button>
+                <button class="btn small" type="button" title="Apagar este clip" aria-label="Apagar clip"
+                        [disabled]="c.status === 'PROCESSING'" (click)="remove(c)">🗑</button>
+              </td>
+            </tr>
+          } @empty {
+            <tr>
+              <td colspan="6" class="muted">
+                @if (!loaded()) {
+                  A carregar…
+                } @else if (filtered()) {
+                  Nenhum clip com estes filtros.
+                } @else {
+                  Ainda não há clips. Abre os <a routerLink="/momentos" [queryParams]="{ avaliacao: 'good' }">momentos
+                  bons</a> e carrega em «Gerar clip».
+                }
+              </td>
+            </tr>
+          }
+        </tbody>
+      </table>
+    </div>
+
+    <dialog #player class="player vertical" (close)="onClosed()" (cancel)="onCancel($event)" (click)="backdropClose($event)"
+            (keydown)="shortcut($event)" aria-labelledby="clip-title">
+      @if (current(); as c) {
+        <header class="studio-head">
+          <div class="studio-who">
+            <h2 id="clip-title">{{ c.username }}</h2>
+            <span class="muted">{{ date(c.start_at) }}{{ c.category_name ? ', ' + c.category_name : '' }}</span>
+            <a [href]="c.stream_url" target="_blank" rel="noopener noreferrer">Ver canal</a>
+          </div>
+          <span class="pill" [class.on]="c.status === 'APPROVED'" [class.warn]="c.status === 'FAILED'"
+                [class.live]="c.status === 'PROCESSING'">{{ statusLabel(c.status) }}</span>
+          <span class="spacer"></span>
+          <a class="btn small" [href]="videoUrl(c)" download>Descarregar</a>
+          <button class="btn small" type="button" [class.danger]="c.status === 'REJECTED'" [disabled]="!reviewable(c)"
+                  [attr.aria-pressed]="c.status === 'REJECTED'" (click)="review(c, 'REJECTED')">Rejeitar <kbd>R</kbd></button>
+          <button class="btn small" type="button" [class.primary]="c.status === 'APPROVED'" [disabled]="!reviewable(c)"
+                  [attr.aria-pressed]="c.status === 'APPROVED'" (click)="review(c, 'APPROVED')">Aprovar <kbd>A</kbd></button>
+          <button class="btn small" type="button" (click)="close()">Fechar</button>
+        </header>
+
+        <form class="clip-texts studio" (submit)="saveTexts(c, $event)">
+          <div class="studio-stage">
+            <video #video [src]="videoUrl(c)" controls autoplay preload="metadata" class="clip-video"
+                   (timeupdate)="followVideo(video)"></video>
+          </div>
+
+          <section class="studio-edit" aria-label="Textos do clip">
+            <label class="field studio-title">
+              <span>Título no topo do vídeo <small>{{ title().length }}/100</small></span>
+              <input type="text" maxlength="100" placeholder="Escreve um título curto e com piada" [value]="title()"
+                     (input)="title.set($any($event.target).value); saved.set(false)" />
+            </label>
+            <div class="emoji-picks" role="group" aria-label="Adicionar emoji ao título">
+              @for (e of quickEmoji; track e) {
+                <button type="button" (click)="addTitleEmoji(e)">{{ e }}</button>
+              }
+            </div>
+
+            <div class="cue-head">
+              <h3>Legendas <small>{{ cues().length }}</small></h3>
+              <button class="btn small" type="button" (click)="addCue(c, video)">Adicionar no tempo atual</button>
+            </div>
+            <div class="cue-list" role="list">
+              @for (cue of cues(); track cue.key) {
+                <div class="cue" role="listitem" [id]="'cue-' + cue.key" [class.active]="isCurrent(cue)"
+                     [class.selected]="selected() === cue.key" [class.invalid]="cueProblem(c, cue)">
+                  <button class="cue-at" type="button" [attr.aria-label]="'Ir para ' + clock(cue.start)"
+                          (click)="selectCue(cue, video)">{{ clock(cue.start) }}</button>
+                  <div class="cue-text">
+                    <input type="text" maxlength="120" placeholder="Escreve a legenda"
+                           [attr.aria-label]="'Texto da legenda aos ' + clock(cue.start)" [value]="cue.text"
+                           (focus)="selectCue(cue, video)" (keydown.enter)="focusNext($event, cue)"
+                           (input)="editCue(cue.key, { text: $any($event.target).value })" />
+                  </div>
+                  @if (selected() === cue.key) {
+                    <div class="cue-style">
+                      <div class="word-chips" role="group" aria-label="Escolhe uma palavra para destacar">
+                        @for (word of words(cue); track $index; let w = $index) {
+                          <button class="word-chip" type="button" [class.chosen]="chosenWord() === w"
+                                  [class.big]="styleOf(cue, w)?.big" [class.bold]="styleOf(cue, w)?.bold"
+                                  [style.color]="hexOf(cue, w)" [attr.aria-pressed]="chosenWord() === w"
+                                  (click)="chosenWord.set(w)">{{ word }}</button>
+                        }
+                      </div>
+                      @if (chosenWord() !== null && chosenWord()! < words(cue).length) {
+                        <div class="word-tools">
+                          <button class="swatch" type="button" style="background:#fff" aria-label="Sem cor"
+                                  [class.on]="!styleOf(cue, chosenWord()!)?.color" (click)="styleWord(cue, { color: null })"></button>
+                          @for (color of wordColors; track color.id) {
+                            <button class="swatch" type="button" [style.background]="color.hex" [attr.aria-label]="color.label"
+                                    [class.on]="styleOf(cue, chosenWord()!)?.color === color.id"
+                                    (click)="styleWord(cue, { color: color.id })"></button>
+                          }
+                          <button class="btn small" type="button" [class.primary]="styleOf(cue, chosenWord()!)?.bold"
+                                  [attr.aria-pressed]="!!styleOf(cue, chosenWord()!)?.bold"
+                                  (click)="styleWord(cue, { bold: !styleOf(cue, chosenWord()!)?.bold })">Negrito</button>
+                          <button class="btn small" type="button" [class.primary]="styleOf(cue, chosenWord()!)?.big"
+                                  [attr.aria-pressed]="!!styleOf(cue, chosenWord()!)?.big"
+                                  (click)="styleWord(cue, { big: !styleOf(cue, chosenWord()!)?.big })">Maior</button>
+                        </div>
+                      } @else if (words(cue).length) {
+                        <p class="muted cue-hint">Clica numa palavra para mudar a cor, o tamanho ou pôr a negrito.</p>
+                      }
+                      <div class="emoji-picks" role="group" aria-label="Adicionar emoji à legenda">
+                        @for (e of quickEmoji; track e) {
+                          <button type="button" (click)="addCueEmoji(cue, e)">{{ e }}</button>
+                        }
+                      </div>
+                    </div>
+                    <div class="cue-times">
+                      @for (edge of edges; track edge.field) {
+                        <div class="cue-edge">
+                          <span>{{ edge.label }}</span>
+                          <button class="btn small" type="button" [attr.aria-label]="edge.label + ' 0,1 s mais cedo'"
+                                  (click)="nudge(cue, edge.field, -0.1, video)">−</button>
+                          <input type="number" min="0" step="0.1" [attr.aria-label]="edge.label + ' em segundos'"
+                                 [value]="cue[edge.field]" (change)="setEdge(cue, edge.field, seconds($any($event.target).value), video)" />
+                          <button class="btn small" type="button" [attr.aria-label]="edge.label + ' 0,1 s mais tarde'"
+                                  (click)="nudge(cue, edge.field, 0.1, video)">+</button>
+                          <button class="link-btn" type="button" (click)="setEdge(cue, edge.field, videoNow(video), video)">Usar tempo atual</button>
+                        </div>
+                      }
+                      <button class="link-btn cue-remove" type="button" aria-label="Remover legenda" (click)="removeCue(cue.key)">Remover legenda</button>
+                    </div>
+                  }
+                  @if (cueProblem(c, cue); as problem) {
+                    <div class="cue-problem" role="alert">{{ problem }}</div>
+                  }
+                </div>
+              } @empty {
+                <p class="muted cue-empty">Este clip não tem legendas. Põe o vídeo no sítio certo e adiciona a primeira.</p>
+              }
+            </div>
+
+            <details class="studio-more" (toggle)="toggleBackground($event, c, video)">
+              <summary>Fundo desfocado</summary>
+              <div class="bg-tune">
+                @if (previewUrl(); as url) {
+                  @if (previewFailed()) {
+                    <p class="muted bg-preview-empty">Sem pré-visualização: o vídeo original do momento já não existe.</p>
+                  } @else {
+                    <img class="bg-preview" [src]="url" alt="Pré-visualização do clip com este fundo" (error)="previewFailed.set(true)" />
+                  }
+                }
+                <div class="bg-controls">
+                  <label class="field">
+                    <span>Desfoque <small>{{ blur() }}</small></span>
+                    <input type="range" min="4" max="40" step="1" [value]="blur()"
+                           (input)="blur.set(+$any($event.target).value); saved.set(false)" (change)="refreshPreview(c, video)" />
+                  </label>
+                  <label class="field">
+                    <span>Escurecer <small>{{ dim() }}%</small></span>
+                    <input type="range" min="0" max="70" step="1" [value]="dim()"
+                           (input)="dim.set(+$any($event.target).value); saved.set(false)" (change)="refreshPreview(c, video)" />
+                  </label>
+                  <button class="link-btn" type="button" (click)="resetBackground(c, video)">Repor valores iniciais</button>
+                  <p class="muted">A imagem mostra o momento atual do vídeo. O clip muda quando o gerares de novo.</p>
+                </div>
+              </div>
+            </details>
+
+            <details class="studio-more">
+              <summary>Descrição e hashtags</summary>
+              <label class="field">
+                <span>Descrição</span>
+                <textarea rows="3" maxlength="2200" [value]="caption()" (input)="caption.set($any($event.target).value); saved.set(false)"></textarea>
+              </label>
+              <label class="field">
+                <span>Hashtags</span>
+                <input type="text" maxlength="500" placeholder="#gta #clips" [value]="hashtags()"
+                       (input)="hashtags.set($any($event.target).value); saved.set(false)" />
+              </label>
+            </details>
+          </section>
+
+          @if (c.duration_seconds; as total) {
+            <div class="timeline" (click)="timelineSeek($event, video, total)">
+              <span class="timeline-end">0:00</span>
+              <div class="timeline-track" #track>
+                @for (cue of cues(); track cue.key) {
+                  @if (cueProblem(c, cue) === null) {
+                    <button class="timeline-cue" type="button" [class.selected]="selected() === cue.key"
+                            [class.active]="isCurrent(cue)" [style.left.%]="percent(cue.start, total)"
+                            [style.width.%]="percent(cue.end - cue.start, total)"
+                            [attr.aria-label]="'Legenda aos ' + clock(cue.start) + ': ' + cue.text"
+                            [attr.title]="cue.text" (click)="$event.stopPropagation(); selectCue(cue, video, true)"></button>
+                  }
+                }
+                <i class="timeline-now" [style.left.%]="percent(videoTime(), total)"></i>
+              </div>
+              <span class="timeline-end">{{ clock(total) }}</span>
+            </div>
+          }
+
+          <footer class="studio-foot">
+            <span class="studio-state" role="status">{{ stateLabel(c) }}</span>
+            @if (error()) {
+              <span class="cue-problem" role="alert">{{ error() }}</span>
+            }
+            <span class="spacer"></span>
+            @if (reviewable(c)) {
+              <button class="link-btn" type="button" (click)="retranscribe(c)">Transcrever de novo</button>
+            }
+            <button class="btn" type="submit" [disabled]="!cuesOk(c) || !dirty()">Só guardar</button>
+            <button class="btn primary" type="button" [disabled]="busy(c) || !cuesOk(c)" (click)="saveAndRender(c)">Guardar e gerar de novo</button>
+          </footer>
+        </form>
+      }
+    </dialog>
+  `,
+})
+export class ClipsPage implements OnInit {
+  private api = inject(Api);
+  private events = inject(Events);
+  private dialog = viewChild.required<ElementRef<HTMLDialogElement>>('player');
+  private video = viewChild<ElementRef<HTMLVideoElement>>('video');
+
+  protected readonly statuses = Object.keys(CLIP_STATUS_LABEL).filter((s) => s !== 'PUBLISHED') as ClipStatus[];
+  protected rows = signal<Clip[]>([]);
+  protected streamers = signal<Streamer[]>([]);
+  protected streamerId = signal('');
+  protected platformFilter = signal('');
+  protected status = signal('');
+  protected dateFrom = signal('');
+  protected dateTo = signal('');
+  protected sort = signal<'recent' | 'engagement'>('recent');
+  protected playing = signal<string | null>(null);
+  protected loaded = signal(false);
+  protected error = signal<string | null>(null);
+  protected now = signal(Date.now());
+  protected title = signal('');
+  protected caption = signal('');
+  protected hashtags = signal('');
+  protected cues = signal<DraftCue[]>([]);
+  protected videoTime = signal(0);
+  protected selected = signal<number | null>(null);
+  protected chosenWord = signal<number | null>(null);
+  protected readonly wordColors = WORD_COLORS;
+  protected readonly quickEmoji = QUICK_EMOJI;
+  protected blur = signal(DEFAULT_BLUR);
+  protected dim = signal(DEFAULT_DIM);
+  protected previewUrl = signal<string | null>(null);
+  protected previewFailed = signal(false);
+  protected readonly edges: { field: CueEdge; label: string }[] = [
+    { field: 'start', label: 'Começa' },
+    { field: 'end', label: 'Acaba' },
+  ];
+  private followed: number | null = null;
+  private cuesTouched = false;
+  private nextCueKey = 0;
+  protected saved = signal(false);
+  protected current = computed(() => this.rows().find((c) => c.id === this.playing()) ?? null);
+  /** Something typed here differs from what is saved. */
+  protected dirty = computed(() => {
+    const c = this.current();
+    if (!c) return false;
+    const plain = (cues: ClipCue[]) => JSON.stringify(cues.map(({ start, end, text, styles }) => [start, end, text, styles ?? []]));
+    return (
+      this.title() !== (c.title ?? '') ||
+      this.caption() !== (c.caption ?? '') ||
+      this.hashtags() !== (c.hashtags ?? '') ||
+      this.blur() !== c.background_blur ||
+      this.dim() !== c.background_dim ||
+      plain(this.cues()) !== plain(c.subtitles ?? [])
+    );
+  });
+  protected filtered = computed(
+    () => !!(this.streamerId() || this.platformFilter() || this.status() || this.dateFrom() || this.dateTo()),
+  );
+
+  constructor() {
+    this.events.stream.pipe(takeUntilDestroyed()).subscribe((e) => {
+      if (e.type === 'clip.updated' || e.type === 'events.reconnected') void this.load();
+    });
+    const refresh = setInterval(() => void this.load(), SAFETY_REFRESH_MS);
+    inject(DestroyRef).onDestroy(() => clearInterval(refresh));
+  }
+
+  async ngOnInit(): Promise<void> {
+    try {
+      this.streamers.set(await this.api.streamers());
+    } catch (e) {
+      this.error.set(errorMessage(e));
+    }
+    await this.load();
+  }
+
+  async load(): Promise<void> {
+    try {
+      const from = this.dateFrom();
+      const to = this.dateTo();
+      this.rows.set(
+        await this.api.clips({
+          streamerId: this.streamerId() || undefined,
+          platform: this.platformFilter() || undefined,
+          status: this.status() || undefined,
+          dateFrom: from ? new Date(`${from}T00:00:00`).toISOString() : undefined,
+          dateTo: to ? new Date(`${to}T23:59:59.999`).toISOString() : undefined,
+          sort: this.sort(),
+        }),
+      );
+      const open = this.current();
+      if (open?.subtitles?.length && !this.cues().length && !this.cuesTouched && !this.busy(open)) this.setCues(open.subtitles); // just transcribed
+      this.now.set(Date.now());
+      this.error.set(null);
+    } catch (e) {
+      this.error.set(errorMessage(e));
+    } finally {
+      this.loaded.set(true);
+    }
+  }
+
+  private replace(clip: Clip): void {
+    this.rows.update((rows) => rows.map((r) => (r.id === clip.id ? clip : r)));
+  }
+
+  /** Clicking the active choice goes back to "por rever". */
+  async review(c: Clip, status: 'APPROVED' | 'REJECTED'): Promise<void> {
+    try {
+      this.replace(await this.api.reviewClip(c.id, c.status === status ? 'READY_FOR_REVIEW' : status));
+      this.error.set(null);
+    } catch (e) {
+      this.error.set(errorMessage(e));
+    }
+  }
+
+  async retry(c: Clip): Promise<void> {
+    try {
+      this.replace(await this.api.requestClip(c.event_id));
+      this.error.set(null);
+    } catch (e) {
+      this.error.set(errorMessage(e));
+    }
+  }
+
+  async again(c: Clip): Promise<void> {
+    if (c.status !== 'READY_FOR_REVIEW' && !confirm('Gerar outra vez? O clip volta a ficar por rever.')) return;
+    try {
+      this.replace(await this.api.renderClip(c.id));
+      this.error.set(null);
+    } catch (e) {
+      this.error.set(errorMessage(e));
+    }
+  }
+
+  private async store(c: Clip): Promise<boolean> {
+    try {
+      const updated = await this.api.saveClipTexts(c.id, {
+        title: this.title(),
+        caption: this.caption(),
+        hashtags: this.hashtags(),
+        background_blur: this.blur(),
+        background_dim: this.dim(),
+        ...(c.subtitles || this.cues().length
+          ? { subtitles: this.cues().map(({ start, end, text, styles }) => ({ start, end, text, styles: styles ?? [] })) }
+          : {}),
+      });
+      this.replace(updated);
+      this.setCues(updated.subtitles ?? []); // in time order, without the emptied lines
+      this.saved.set(true);
+      this.error.set(null);
+      return true;
+    } catch (e) {
+      this.error.set(errorMessage(e));
+      return false;
+    }
+  }
+
+  async saveTexts(c: Clip, event: Event): Promise<void> {
+    event.preventDefault();
+    await this.store(c);
+  }
+
+  async saveAndRender(c: Clip): Promise<void> {
+    if (!(await this.store(c))) return;
+    this.saved.set(false);
+    await this.again(c);
+  }
+
+  async retranscribe(c: Clip): Promise<void> {
+    if (!confirm('Transcrever de novo? As correções feitas nas legendas perdem-se.')) return;
+    try {
+      this.replace(await this.api.renderClip(c.id, true));
+      this.setCues([]);
+      this.error.set(null);
+    } catch (e) {
+      this.error.set(errorMessage(e));
+    }
+  }
+
+  private setCues(cues: ClipCue[]): void {
+    this.cuesTouched = false;
+    this.selected.set(null);
+    this.followed = null;
+    this.cues.set(cues.map((cue) => ({ ...cue, key: this.nextCueKey++ })));
+  }
+
+  private changed(cues: DraftCue[]): void {
+    this.cuesTouched = true;
+    this.saved.set(false);
+    this.cues.set(cues);
+  }
+
+  editCue(key: number, change: Partial<ClipCue>): void {
+    this.changed(
+      this.cues().map((cue) => {
+        if (cue.key !== key) return cue;
+        const styles = change.text === undefined ? cue.styles : this.keepStyles(cue, change.text);
+        return { ...cue, ...change, styles };
+      }),
+    );
+  }
+
+  /** After the text changes, each style follows its word (or goes away with it). */
+  private keepStyles(cue: DraftCue, text: string): WordStyle[] {
+    const before = this.words(cue);
+    const after = text.trim().split(/\s+/).filter(Boolean);
+    const out: WordStyle[] = [];
+    for (const style of cue.styles ?? []) {
+      const word = before[style.word];
+      const index = after[style.word] === word ? style.word : after.indexOf(word);
+      if (index >= 0) out.push({ ...style, word: index });
+    }
+    return out;
+  }
+
+  protected words = (cue: ClipCue) => cue.text.trim().split(/\s+/).filter(Boolean);
+  protected styleOf = (cue: ClipCue, word: number) => cue.styles?.find((s) => s.word === word);
+  protected hexOf = (cue: ClipCue, word: number) =>
+    WORD_COLORS.find((c) => c.id === this.styleOf(cue, word)?.color)?.hex ?? null;
+
+  styleWord(cue: DraftCue, change: Partial<WordStyle>): void {
+    const word = this.chosenWord();
+    if (word === null) return;
+    const style: WordStyle = { ...this.styleOf(cue, word), ...change, word };
+    const others = (cue.styles ?? []).filter((s) => s.word !== word);
+    const styles = style.color || style.big || style.bold ? [...others, style] : others;
+    this.changed(this.cues().map((q) => (q.key === cue.key ? { ...q, styles } : q)));
+  }
+
+  addCueEmoji(cue: DraftCue, emoji: string): void {
+    this.editCue(cue.key, { text: `${cue.text.trimEnd()} ${emoji}`.trim() });
+  }
+
+  addTitleEmoji(emoji: string): void {
+    this.title.update((t) => `${t.trimEnd()} ${emoji}`.trim().slice(0, 100));
+    this.saved.set(false);
+  }
+
+  removeCue(key: number): void {
+    this.selected.set(null);
+    this.changed(this.cues().filter((cue) => cue.key !== key));
+  }
+
+  addCue(c: Clip, video: HTMLVideoElement): void {
+    const start = this.videoNow(video);
+    const limits = [start + NEW_CUE_SECONDS, ...this.cues().map((q) => q.start).filter((s) => s > start)];
+    if (c.duration_seconds) limits.push(c.duration_seconds);
+    const cue: DraftCue = { key: this.nextCueKey++, start, end: Math.round(Math.min(...limits) * 100) / 100, text: '' };
+    video.pause();
+    this.changed([...this.cues(), cue].sort((a, b) => a.start - b.start));
+    this.selected.set(cue.key);
+    this.reveal(cue.key);
+    setTimeout(() => document.querySelector<HTMLInputElement>(`#cue-${cue.key} .cue-text input`)?.focus());
+  }
+
+  protected videoNow = (video: HTMLVideoElement) => Math.round(video.currentTime * 100) / 100;
+  protected seconds = (value: string) => (value === '' ? NaN : Number(value));
+  protected isCurrent = (cue: ClipCue) => this.videoTime() >= cue.start && this.videoTime() < cue.end;
+
+  protected cueProblem(c: Clip, cue: DraftCue): string | null {
+    if (!Number.isFinite(cue.start) || !Number.isFinite(cue.end) || cue.start < 0) return 'Indica tempos válidos.';
+    if (cue.end <= cue.start) return 'Tem de acabar depois de começar.';
+    if (c.duration_seconds && cue.start >= c.duration_seconds) return 'Começa depois do fim do clip.';
+    if (this.cues().some((other) => other.key !== cue.key && other.start === cue.start)) return 'Há outra legenda a começar neste tempo.';
+    return null;
+  }
+
+  protected cuesOk = (c: Clip) => this.cues().every((cue) => !cue.text.trim() || !this.cueProblem(c, cue));
+
+  toggleBackground(event: Event, c: Clip, video: HTMLVideoElement): void {
+    if ((event.target as HTMLDetailsElement).open) this.refreshPreview(c, video);
+    else this.previewUrl.set(null);
+  }
+
+  refreshPreview(c: Clip, video: HTMLVideoElement): void {
+    const at = Math.min(video.currentTime, Math.max(0, (c.duration_seconds ?? 1) - 0.5)).toFixed(2);
+    this.previewFailed.set(false);
+    this.previewUrl.set(`/api/clips/${c.id}/background-preview?blur=${this.blur()}&dim=${this.dim()}&at=${at}`);
+  }
+
+  resetBackground(c: Clip, video: HTMLVideoElement): void {
+    this.blur.set(DEFAULT_BLUR);
+    this.dim.set(DEFAULT_DIM);
+    this.saved.set(false);
+    this.refreshPreview(c, video);
+  }
+
+  selectCue(cue: DraftCue, video: HTMLVideoElement, reveal = false): void {
+    if (this.selected() !== cue.key) {
+      this.selected.set(cue.key);
+      this.chosenWord.set(null);
+      video.pause();
+      video.currentTime = cue.start;
+    }
+    if (reveal) this.reveal(cue.key);
+  }
+
+  private reveal(key: number): void {
+    setTimeout(() => document.getElementById(`cue-${key}`)?.scrollIntoView({ block: 'nearest' }));
+  }
+
+  /** Enter moves to the next subtitle, so a whole clip can be corrected from the keyboard. */
+  focusNext(event: Event, cue: DraftCue): void {
+    event.preventDefault();
+    const list = this.cues();
+    const next = list[list.findIndex((q) => q.key === cue.key) + 1];
+    if (next) document.querySelector<HTMLInputElement>(`#cue-${next.key} .cue-text input`)?.focus();
+  }
+
+  setEdge(cue: DraftCue, field: CueEdge, value: number, video: HTMLVideoElement): void {
+    this.editCue(cue.key, { [field]: value });
+    if (Number.isFinite(value)) video.currentTime = Math.max(0, field === 'end' ? value - 0.05 : value);
+  }
+
+  nudge(cue: DraftCue, field: CueEdge, change: number, video: HTMLVideoElement): void {
+    this.setEdge(cue, field, Math.max(0, Math.round((cue[field] + change) * 100) / 100), video);
+  }
+
+  followVideo(video: HTMLVideoElement): void {
+    this.videoTime.set(video.currentTime);
+    if (video.paused) return;
+    const now = this.cues().find((cue) => this.isCurrent(cue));
+    if (now && now.key !== this.followed) {
+      this.followed = now.key;
+      this.reveal(now.key);
+    }
+  }
+
+  timelineSeek(event: MouseEvent, video: HTMLVideoElement, total: number): void {
+    const track = (event.currentTarget as HTMLElement).querySelector('.timeline-track')!.getBoundingClientRect();
+    video.currentTime = Math.min(total, Math.max(0, ((event.clientX - track.left) / track.width) * total));
+  }
+
+  async remove(c: Clip): Promise<void> {
+    if (!confirm(`Apagar este clip de ${c.username}? O momento continua guardado.`)) return;
+    try {
+      await this.api.deleteClip(c.id);
+      this.rows.update((rows) => rows.filter((r) => r.id !== c.id));
+      this.error.set(null);
+    } catch (e) {
+      this.error.set(errorMessage(e));
+    }
+  }
+
+  // ------------------------------------------------------------ player
+  open(c: Clip): void {
+    this.title.set(c.title ?? '');
+    this.caption.set(c.caption ?? '');
+    this.hashtags.set(c.hashtags ?? '');
+    this.blur.set(c.background_blur);
+    this.dim.set(c.background_dim);
+    this.previewUrl.set(null);
+    this.setCues(c.subtitles ?? []);
+    this.videoTime.set(0);
+    this.saved.set(false);
+    this.playing.set(c.id);
+    const d = this.dialog().nativeElement;
+    if (!d.open) d.showModal();
+  }
+
+  private mayLeave(): boolean {
+    return !this.dirty() || confirm('Sair sem guardar as alterações?');
+  }
+
+  close(): void {
+    if (this.mayLeave()) this.dialog().nativeElement.close();
+  }
+
+  onCancel(event: Event): void {
+    if (!this.mayLeave()) event.preventDefault(); // Esc
+  }
+
+  /** Frees the video's connection right away (HTTP/1.1 allows only 6 per server). */
+  onClosed(): void {
+    const v = this.video()?.nativeElement;
+    if (v) {
+      v.pause();
+      v.removeAttribute('src');
+      v.load();
+    }
+    this.playing.set(null);
+  }
+
+  backdropClose(event: MouseEvent): void {
+    if (event.target === this.dialog().nativeElement) this.close();
+  }
+
+  shortcut(event: KeyboardEvent): void {
+    const c = this.current();
+    if (!c || event.ctrlKey || event.metaKey || event.altKey) return;
+    if ((event.target as HTMLElement).closest('input, textarea')) return; // typing, not a shortcut
+    const key = event.key.toLowerCase();
+    if (key === 'a') void this.review(c, 'APPROVED');
+    else if (key === 'r') void this.review(c, 'REJECTED');
+  }
+
+  // ------------------------------------------------------------ view helpers
+  protected subtitleLabel(c: Clip): string {
+    if (c.status === 'DETECTED' || c.status === 'PROCESSING') return '';
+    if (c.subtitle_error) return 'Sem legendas: a transcrição falhou';
+    if (c.transcript) return 'Com legendas';
+    return c.subtitle_language ? 'Sem legendas: não se percebeu fala' : 'Sem legendas';
+  }
+  protected stateLabel(c: Clip): string {
+    if (this.busy(c)) return 'A gerar o vídeo novo. Aparece aqui quando estiver pronto.';
+    if (this.dirty()) return 'Alterações por guardar';
+    return this.saved() ? 'Guardado' : this.subtitleLabel(c);
+  }
+  protected percent = (value: number, total: number) => Math.min(100, Math.max(0, (value / total) * 100));
+  /** Changes when the clip is generated again, so the browser shows the new video. */
+  protected videoUrl = (c: Clip) => `/api/clips/${c.id}/video?v=${c.rendered_at ? Date.parse(c.rendered_at) : 0}`;
+  protected busy = (c: Clip) => c.status === 'DETECTED' || c.status === 'PROCESSING';
+  protected clock(seconds: number): string {
+    const s = Math.floor(seconds);
+    return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }
+  protected reviewable = (c: Clip) => ['READY_FOR_REVIEW', 'APPROVED', 'REJECTED'].includes(c.status);
+  protected statusLabel = (s: ClipStatus) => CLIP_STATUS_LABEL[s] ?? s;
+  protected platform = (p: string) => PLATFORM_LABEL[p as keyof typeof PLATFORM_LABEL] ?? p;
+  protected relative = (iso: string) => formatRelative(iso, this.now());
+  protected date = formatDateTime;
+  protected pct = (v: number) => `${Math.round(v * 100)}%`;
+  protected length = (c: Clip) => `${Math.round(c.duration_seconds ?? 0)} s`;
+  protected size = (c: Clip) => formatBytes(c.size_bytes ?? 0);
+}

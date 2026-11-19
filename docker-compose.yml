@@ -71,6 +71,13 @@ services:
     depends_on:
       api: { condition: service_healthy }
 
+  clips:
+    <<: *backend
+    command: python -m app.clips
+    stop_grace_period: 5s                  # an interrupted clip simply goes back to the queue
+    depends_on:
+      api: { condition: service_healthy }
+
   web:
     build: ./frontend
     ports:

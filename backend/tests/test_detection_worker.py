@@ -95,10 +95,10 @@ def test_loud_moment_becomes_a_detected_event_with_its_footage(env):
     evs = events(env.sf)
     assert len(evs) == 1
     e = evs[0]
-    assert e.event_at == T0 + timedelta(seconds=123)
+    assert e.event_at == T0 + timedelta(seconds=124)  # end of the 3 s over which audio is averaged
     assert e.event_type == "audio_spike"
     assert e.platform == "twitch" and e.livestream_id == env.ids.livestream
-    assert (e.window_start, e.window_end) == (T0 + timedelta(seconds=83), T0 + timedelta(seconds=138))
+    assert (e.window_start, e.window_end) == (T0 + timedelta(seconds=84), T0 + timedelta(seconds=139))
     assert e.status == "DETECTED"
     assert e.footage_path and Path(e.footage_path).exists()
     assert env.extracted == [(e.window_start, e.window_end)]

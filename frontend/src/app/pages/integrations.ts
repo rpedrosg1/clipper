@@ -75,6 +75,9 @@ import { PLATFORM_LABEL, errorMessage } from '../util';
           <li><b>Momentos</b>: cada momento detetado, com ligação para o ver.
             @if (d.discord.channels?.moments) { <span class="pill on">Ligado</span> }
             @else { <span class="pill">Não configurado (DISCORD_WEBHOOK_MOMENTS): não são enviados</span> }</li>
+          <li><b>Clips</b>: cada clip pronto a rever.
+            @if (d.discord.channels?.clips) { <span class="pill on">Ligado</span> }
+            @else { <span class="pill">Não configurado (DISCORD_WEBHOOK_CLIPS): não são enviados</span> }</li>
           <li><b>Alertas</b>: gravações que falharam.
             @if (d.discord.channels?.alerts) { <span class="pill on">Ligado</span> }
             @else { <span class="pill">Usa o canal geral (DISCORD_WEBHOOK_ALERTS vazio)</span> }</li>
@@ -127,7 +130,7 @@ export class IntegrationsPage implements OnInit {
     this.result.set(null);
     try {
       const r = await this.api.discordTest();
-      const names: Record<string, string> = { general: 'geral', moments: 'momentos', alerts: 'alertas' };
+      const names: Record<string, string> = { general: 'geral', moments: 'momentos', clips: 'clips', alerts: 'alertas' };
       const list = Object.keys(r.channels ?? { general: true }).map((k) => names[k] ?? k);
       this.sentTo.set(list.length > 1 ? `${list.length} canais (${list.join(', ')})` : 'o canal geral');
       this.result.set('ok');

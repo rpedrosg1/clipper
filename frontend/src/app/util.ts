@@ -1,11 +1,21 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { Platform } from './models';
+import { ClipStatus, Platform } from './models';
 
 export const PLATFORM_LABEL: Record<Platform, string> = {
   twitch: 'Twitch',
   youtube: 'YouTube',
   kick: 'Kick',
   simulated: 'Simulada',
+};
+
+export const CLIP_STATUS_LABEL: Record<ClipStatus, string> = {
+  DETECTED: 'Na fila',
+  PROCESSING: 'A gerar…',
+  READY_FOR_REVIEW: 'Por rever',
+  APPROVED: 'Aprovado',
+  REJECTED: 'Rejeitado',
+  PUBLISHED: 'Publicado',
+  FAILED: 'Falhou',
 };
 
 export function formatDuration(totalSeconds: number): string {

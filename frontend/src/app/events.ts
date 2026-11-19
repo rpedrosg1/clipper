@@ -2,7 +2,7 @@ import { Injectable, signal } from '@angular/core';
 import { Subject } from 'rxjs';
 import { ServerEvent } from './models';
 
-const EVENT_TYPES = ['stream.started', 'stream.ended', 'monitor.tick', 'event.detected'];
+const EVENT_TYPES = ['stream.started', 'stream.ended', 'monitor.tick', 'event.detected', 'clip.updated'];
 
 /** One Server-Sent Events connection shared by every page. */
 @Injectable({ providedIn: 'root' })

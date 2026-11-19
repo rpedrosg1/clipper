@@ -2,7 +2,8 @@
 
 One sample per second per streamer: {signal_name: value}, e.g. chat messages per second,
 audio loudness (dB), emotes + laughs per second. Each signal is compared with the streamer's own
-baseline (exponentially weighted mean/variance) and turned into a 0..1 score. The weighted
+recent normal and turned into a 0..1 score: chat and reactions by standard deviations (exponentially
+weighted mean/variance), audio by decibels above its usual level (see AudioLevel). The weighted
 average of the available signals is the engagement; agreement between signals is the confidence.
 Candidate seconds close together form one moment, reported once its window has closed.
 
@@ -11,6 +12,7 @@ a chat spike with a calm stream. Chat alone must therefore stay below the usual 
 needs chat plus reactions, or chat plus something audible in the stream.
 """
 
+import bisect
 import math
 from collections import deque
 from dataclasses import dataclass, field
@@ -50,11 +52,42 @@ class Baseline:
         return (x - self.mean) / self.std if self.ready else 0.0
 
 
+class AudioLevel:
+    """How far the last seconds are above the streamer's usual level, in dB.
+
+    Measured on real streams (2026-11-18): the pauses in speech give loudness a deviation of 5-14 dB, so a
+    shout was rarely 2 deviations above the mean and audio scored 0 on every moment. The median of the
+    last minutes ignores pauses and shouts alike, and a few seconds of average energy ignore single words.
+    """
+
+    def __init__(self, window_seconds: int = 300, warmup_samples: int = 60, smooth_seconds: int = 3):
+        self._window = window_seconds
+        self._warmup = warmup_samples
+        self._recent_power: deque[float] = deque(maxlen=max(1, smooth_seconds))
+        self._levels: deque[float] = deque()
+        self._sorted: list[float] = []
+
+    def add(self, db: float) -> tuple[float, float]:
+        """Returns (level over the last seconds, dB above the usual level; 0 while still learning)."""
+        self._recent_power.append(10 ** (db / 10))
+        level = 10 * math.log10(sum(self._recent_power) / len(self._recent_power))
+        above = level - self._sorted[len(self._sorted) // 2] if len(self._sorted) >= self._warmup else 0.0
+        bisect.insort(self._sorted, level)
+        self._levels.append(level)
+        if len(self._levels) > self._window:
+            self._sorted.pop(bisect.bisect_left(self._sorted, self._levels.popleft()))
+        return level, above
+
+
 @dataclass(frozen=True)
 class DetectorConfig:
     weights: dict = field(default_factory=lambda: {"chat_rate": 0.35, "audio_loudness": 0.4, "reaction_rate": 0.25})
     z_low: float = 2.0  # below this, a signal scores 0
     z_high: float = 6.0  # at or above this, a signal scores 1
+    audio_low_db: float = 6.0  # dB above the usual level where audio starts to count
+    audio_high_db: float = 14.0  # dB above the usual level where audio scores 1
+    audio_smooth_seconds: int = 3
+    audio_window_seconds: int = 300
     active_score: float = 0.25  # a signal "agrees" when its score is above this
     engagement_threshold: float = 0.45
     merge_gap_seconds: int = 30  # candidates closer than this are the same moment
@@ -93,6 +126,8 @@ class MomentDetector:
         self._baselines: dict[str, Baseline] = {}
         self._cluster: list[_Candidate] = []
         self._recent_audio: deque[tuple[datetime, dict]] = deque()
+        self._audio_level = AudioLevel(config.audio_window_seconds, config.warmup_samples,
+                                       config.audio_smooth_seconds)
 
     def _baseline(self, name: str) -> Baseline:
         if name not in self._baselines:
@@ -104,10 +139,19 @@ class MomentDetector:
     def _score(self, z: float) -> float:
         return min(1.0, max(0.0, (z - self.cfg.z_low) / (self.cfg.z_high - self.cfg.z_low)))
 
+    def _audio_signal(self, db: float) -> dict:
+        level, above = self._audio_level.add(db)
+        span = self.cfg.audio_high_db - self.cfg.audio_low_db
+        score = min(1.0, max(0.0, (above - self.cfg.audio_low_db) / span))
+        return {"value": round(level, 3), "above_db": round(above, 1), "score": round(score, 3)}
+
     def add(self, at: datetime, values: dict[str, float]) -> list[Moment]:
         signals = {}
         for name, value in values.items():
             if value is None or self.cfg.weights.get(name, 0) <= 0:
+                continue
+            if name == "audio_loudness":
+                signals[name] = self._audio_signal(value)
                 continue
             base = self._baseline(name)
             z = base.zscore(value)
@@ -143,6 +187,8 @@ class MomentDetector:
     def _evaluate(self, at: datetime, signals: dict) -> _Candidate | None:
         if not signals:
             return None
+        if set(signals) == {"audio_loudness"} and signals["audio_loudness"]["score"] < 1:
+            return None  # nothing else to confirm it: only a very strong sound counts
         weights = {n: self.cfg.weights[n] for n in signals}
         total_weight = sum(self.cfg.weights.values())
         available = sum(weights.values())
@@ -158,7 +204,7 @@ class MomentDetector:
         else:
             event_type = EVENT_TYPE.get(active[0], active[0]) if active else "unknown"
         return _Candidate(at, round(engagement, 3), round(confidence, 3),
-                          sum(s["z"] for s in signals.values()), signals, event_type)
+                          sum(s.get("z", s.get("above_db", 0)) for s in signals.values()), signals, event_type)
 
     def flush(self) -> list[Moment]:
         if not self._cluster:

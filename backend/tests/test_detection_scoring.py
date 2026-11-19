@@ -114,8 +114,8 @@ def test_two_moments_far_apart_are_both_reported():
         return {"chat_rate": chat(), "audio_loudness": audio()}
 
     moments = feed(det, 700, values)
-    assert [m.peak_at.second for m in moments] == [(T0 + timedelta(seconds=300)).second,
-                                                    (T0 + timedelta(seconds=500)).second]
+    # audio is averaged over the last 3 s, so the peak lands up to 2 s after the sound starts
+    assert [m.peak_at for m in moments] == [T0 + timedelta(seconds=302), T0 + timedelta(seconds=502)]
 
 
 def test_moment_is_only_emitted_after_its_window_closes():
@@ -146,3 +146,77 @@ def test_weights_are_configurable():
         return {"chat_rate": 60 if 300 <= i < 304 else chat(), "audio_loudness": audio()}
 
     assert feed(det, 400, values) == []  # chat ignored entirely
+
+
+# ------------------------------------------------- audio: level above the streamer's usual level
+def talking(i):
+    """Speech: loud words, quiet pauses. Very spread out, so standard deviations are useless here."""
+    return -22 if i % 8 < 4 else -48
+
+
+def audio_signal(cfg, shout_db):
+    """The audio signal on the last second of a 4 s shout, after 5 minutes of normal talking."""
+    det = MomentDetector(cfg)
+    captured = {}
+    original = det._evaluate
+
+    def spy(at, signals):
+        captured[at] = dict(signals)
+        return original(at, signals)
+
+    det._evaluate = spy
+    for i in range(304):
+        value = shout_db if 300 <= i < 304 else talking(i)
+        det.add(T0 + timedelta(seconds=i), {"audio_loudness": value, "chat_rate": 1.0 + i % 2})
+    return captured[T0 + timedelta(seconds=303)]["audio_loudness"]
+
+
+def test_a_shout_scores_even_when_the_stream_is_full_of_pauses():
+    assert audio_signal(DetectorConfig(), -8)["score"] == 1.0
+
+
+def test_normal_talking_with_pauses_scores_nothing():
+    det = MomentDetector(DetectorConfig())
+    scores = []
+    original = det._evaluate
+    det._evaluate = lambda at, s: (scores.append(s["audio_loudness"]["score"]), original(at, s))[1]
+    for i in range(600):
+        det.add(T0 + timedelta(seconds=i), {"audio_loudness": talking(i)})
+    assert max(scores) == 0
+
+
+def test_audio_score_grows_with_the_decibels_above_the_usual_level():
+    cfg = DetectorConfig(audio_low_db=6, audio_high_db=14)
+    quiet, medium, loud = (audio_signal(cfg, db) for db in (-30, -17, -8))
+    assert quiet["score"] == 0 and 0 < medium["score"] < 1 and loud["score"] == 1
+    assert quiet["above_db"] < medium["above_db"] < loud["above_db"]
+
+
+def test_without_chat_only_a_very_strong_sound_makes_a_moment():
+    def moments(db):
+        det = MomentDetector(DetectorConfig())
+        out = []
+        for i in range(400):
+            out += det.add(T0 + timedelta(seconds=i), {"audio_loudness": db if 300 <= i < 304 else talking(i)})
+        return out + det.flush()
+
+    assert moments(-20) == []  # clearly louder than usual, but one loud sound is not a moment
+    assert len(moments(-5)) == 1
+
+
+def test_confidence_says_how_many_signals_agree():
+    def peak(shout):
+        det = MomentDetector(DetectorConfig())
+        out = []
+        for i in range(400):
+            hot = 300 <= i < 304
+            out += det.add(T0 + timedelta(seconds=i), {
+                "audio_loudness": shout if hot else talking(i),
+                "chat_rate": 40 if hot else 1 + i % 2,
+                "reaction_rate": 20 if hot else i % 2,
+            })
+        return (out + det.flush())[0]
+
+    assert peak(-30).confidence == pytest.approx(0.6)  # chat and reactions only
+    assert peak(-6).confidence == pytest.approx(1.0)  # the stream got loud as well
+    assert peak(-6).engagement > peak(-30).engagement

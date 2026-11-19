@@ -34,6 +34,17 @@ const STATUS_TONE: Record<string, string> = { ok: 'ok', idle: '', error: 'bad', 
       }
 
       <dl class="kv">
+        <dt>API</dt>
+        <dd>
+          <span class="who"><span class="tally" [class.ok]="h.api.ok" [class.bad]="!h.api.ok"></span>
+            {{ h.api.ok ? 'Sem erros internos' : h.api.errors + ' erro(s) interno(s)' }}
+            <span class="muted">· últimos {{ h.api.window_minutes }} min</span>
+          </span>
+          @if (h.api.last; as e) {
+            <div class="muted">Último: {{ e.method }} {{ e.path }} ({{ e.error }}), {{ relative(e.at) }}</div>
+          }
+        </dd>
+
         <dt>Base de dados</dt>
         <dd><span class="who"><span class="tally" [class.ok]="h.database.ok" [class.bad]="!h.database.ok"></span>{{ h.database.ok ? 'Ligada' : 'Sem ligação' }}</span></dd>
 
@@ -105,6 +116,15 @@ const STATUS_TONE: Record<string, string> = { ok: 'ok', idle: '', error: 'bad', 
           @if (h.chat_youtube.last_error) {
             <div class="muted">{{ h.chat_youtube.last_error }}</div>
           }
+        </dd>
+
+        <dt>Gerador de clips</dt>
+        <dd>
+          <span class="who"><span class="tally" [class.ok]="h.clips.running" [class.bad]="!h.clips.running"></span>
+            {{ h.clips.running ? (h.clips.queued ? 'A trabalhar' : 'Em espera') : 'Parado' }}
+            <span class="muted">· {{ h.clips.queued }} na fila · {{ h.clips.ready }} por rever</span>
+          </span>
+          <div class="muted">{{ bytes(h.clips.bytes) }} de {{ bytes(h.clips.limit_bytes) }}</div>
         </dd>
 
         <dt>Buffer</dt>

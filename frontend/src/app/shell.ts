@@ -25,6 +25,7 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
               <span class="badge" [attr.aria-label]="moments.unrated() + ' por avaliar'">{{ moments.unrated() }}</span>
             }
           </a>
+          <a routerLink="/clips" routerLinkActive="active">Clips</a>
           <a routerLink="/integracoes" routerLinkActive="active">Integrações</a>
           <a routerLink="/definicoes" routerLinkActive="active">Definições</a>
           <a routerLink="/saude" routerLinkActive="active">Saúde do sistema</a>

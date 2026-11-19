@@ -284,6 +284,71 @@ async def main():
                     subprocess.run(["docker", "compose", "exec", "-T", "detector", "python", "-c", DELETE_TEST_MOMENT],
                                    cwd=repo, check=True, capture_output=True)
 
+            # Clips: only looks. Never generates, approves, rejects or deletes anything.
+            await p.goto(BASE + "/momentos?avaliacao=good")
+            if await p.js("document.querySelectorAll('main tbody .m-rate').length") > 0:
+                check("Momentos bons: cada um tem o botão ou o estado do clip",
+                      await p.js("[...document.querySelectorAll('main tbody tr')].every(r => !r.querySelector('button[aria-pressed=true]') || r.querySelector('.m-clip') || r.innerText.includes('—'))"))
+            check("menu tem 'Clips'", await p.js("[...document.querySelectorAll('nav a')].some(a => a.innerText.trim() === 'Clips')"))
+            await p.goto(BASE + "/clips")
+            check("Clips: filtros e colunas", await p.js("document.querySelectorAll('main .field').length === 6 && document.querySelector('main thead').innerText.includes('Rever')"))
+            await p.shot("8-clips.png")
+            if await p.js("[...document.querySelectorAll('main tbody button')].some(b => b.innerText.includes('Ver'))"):
+                await p.js("[...document.querySelectorAll('main tbody button')].find(b => b.innerText.includes('Ver')).click()")
+                await asyncio.sleep(2)
+                size = await p.js("(() => { const v = document.querySelector('dialog.player video'); return v && [v.videoWidth, v.videoHeight]; })()")
+                check(f"Clips: vídeo vertical a tocar ({size})", size == [1080, 1920])
+                box = await p.js("(() => { const r = document.querySelector('dialog.player video').getBoundingClientRect(); return r.height > r.width; })()")
+                check("Clips: pré-visualização em formato vertical", box)
+                check("Clips: campo do título do vídeo", await p.js("document.querySelector('.clip-texts').innerText.includes('Título no topo')"))
+                await p.shot("9-clip-video.png")
+                if await p.js("document.querySelectorAll('.cue-list .cue').length") > 0:
+                    await p.js("document.querySelectorAll('.cue-list .cue-at')[2].click()")
+                    await asyncio.sleep(0.4)
+                    check("Clips: escolher uma legenda mostra os tempos só dessa",
+                          await p.js("document.querySelectorAll('.cue-times').length === 1 && document.querySelectorAll('.timeline-cue.selected').length === 1"))
+                    check("Clips: editor cabe no ecrã sem deslizar a janela",
+                          await p.js("(() => { const d = document.querySelector('dialog.player'); return d.scrollHeight <= d.clientHeight + 1 && document.querySelector('.studio-foot').getBoundingClientRect().bottom <= innerHeight; })()"))
+                    await p.js("document.querySelector('.word-chip').click()")
+                    await asyncio.sleep(0.2)
+                    check("Clips: palavra escolhida mostra cor, negrito e tamanho (sem guardar)",
+                          await p.js("document.querySelectorAll('.word-tools .swatch').length === 6 && document.querySelector('.word-tools').innerText.includes('Negrito')"))
+                    await p.shot("9b-clip-editor.png")
+                await p.js("[...document.querySelectorAll('.studio-more summary')].find(s => s.innerText.includes('Fundo')).click()")
+                await asyncio.sleep(1.5)
+                check("Clips: pré-visualização do fundo", await p.js("document.querySelector('.bg-preview')?.naturalHeight > 0"))
+                await p.shot("9d-clip-fundo.png")
+                await p.js("[...document.querySelectorAll('.studio-more summary')].find(s => s.innerText.includes('Fundo')).click()")
+                # The save button, with every request blocked in the page: nothing reaches the real clip.
+                edit = await p.js("""(() => {
+                  const rows = () => document.querySelectorAll('.cue-list .cue').length;
+                  const buttons = () => [...document.querySelectorAll('dialog.player button')];
+                  const before = rows();
+                  buttons().find(b => b.innerText.includes('Adicionar no tempo')).click();
+                  return new Promise(ok => setTimeout(() => {
+                    const added = rows() === before + 1 && document.querySelectorAll('.cue.selected .cue-times input[type=number]').length === 2;
+                    const row = [...document.querySelectorAll('.cue-list .cue')].find(r => r.querySelector('.cue-text input').value === '');
+                    row.querySelector('button[aria-label="Remover legenda"]').click();
+                    setTimeout(() => ok(added && rows() === before), 100);
+                  }, 100));
+                })()""")
+                check("Clips: adicionar e remover legendas (só no rascunho)", edit)
+                sent = await p.js("""(() => {
+                  window.__sent = [];
+                  window.confirm = () => true;
+                  XMLHttpRequest.prototype.open = function (m, u) { this.__m = m; this.__u = u; };
+                  XMLHttpRequest.prototype.setRequestHeader = function () {};
+                  XMLHttpRequest.prototype.send = function (b) { window.__sent.push([this.__m, this.__u, b]); };
+                  window.fetch = (u, o) => { window.__sent.push([o?.method || 'GET', String(u?.url || u), o?.body]); return new Promise(() => {}); };
+                  [...document.querySelectorAll('dialog.player button')].find(b => b.innerText.includes('Guardar e gerar')).click();
+                  return window.__sent.filter(r => r[0] === 'PATCH').map(r => String(r[2]));
+                })()""")
+                check("Clips: guardar envia título e legendas", len(sent) == 1 and '"title"' in sent[0])
+                await p.key("Escape", "Escape", 27)
+                await asyncio.sleep(0.3)
+                check("Clips: Esc fecha e liberta o vídeo",
+                      await p.js("!document.querySelector('dialog.player').open && !document.querySelector('dialog.player video')"))
+
             await p.goto(BASE + "/definicoes")
             check("Definições: limiar e pesos editáveis",
                   await p.js("document.querySelectorAll('main input[type=range]').length") == 5)
@@ -357,6 +422,13 @@ async def main():
             check("telemóvel: botão Ver visível sem deslizar a tabela", visible)
             check("ecrã de telemóvel sem scroll horizontal da página", not overflow)
             await p.shot("4-momentos-telemovel.png")
+            await p.goto(BASE + "/clips", wait=2.5)
+            if await p.js("[...document.querySelectorAll('main tbody button')].some(b => b.innerText.includes('Ver'))"):
+                await p.js("[...document.querySelectorAll('main tbody button')].find(b => b.innerText.includes('Ver')).click()")
+                await asyncio.sleep(1.5)
+                check("telemóvel: editor do clip sem scroll horizontal",
+                      await p.js("(() => { const d = document.querySelector('dialog.player'); return d.scrollWidth <= d.clientWidth + 1; })()"))
+                await p.shot("9c-clip-telemovel.png")
     finally:
         chrome.terminate()
     print(f"\n{sum(ok for _, ok in results)}/{len(results)} verificações OK; capturas em {OUT}")

@@ -1,0 +1,289 @@
+"""Clips (Phase 5): made on request from good moments, reviewed here. Nothing is published from here."""
+
+import re
+import uuid
+from datetime import datetime
+from typing import Literal
+
+from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
+from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field, model_validator
+from sqlalchemy import func, select
+from sqlalchemy.orm import Session
+
+from app.clips.render import RenderConfig, RenderError, background_preview
+from app.clips.storage import remove_clip, stored_file
+from app.clips.subtitles import repair_cue_times
+from app.deps import audit, get_session
+from app.models import Clip, ClipStatus, DetectedEvent, PermissionStatus, Streamer, utcnow
+from app.security import CurrentUser
+
+router = APIRouter(prefix="/api", tags=["clips"], dependencies=[CurrentUser])
+
+BLUR = {"ge": 4, "le": 40}
+DIM = {"ge": 0, "le": 70}
+REVIEWABLE = {ClipStatus.READY_FOR_REVIEW.value, ClipStatus.APPROVED.value, ClipStatus.REJECTED.value}
+
+
+class WordStyle(BaseModel):
+    word: int = Field(ge=0)
+    color: Literal["yellow", "green", "red", "blue", "pink"] | None = None
+    big: bool = False
+    bold: bool = False
+
+
+class CueBody(BaseModel):
+    start: float = Field(ge=0)
+    end: float
+    text: str = Field(max_length=120)
+    styles: list[WordStyle] = Field(default_factory=list, max_length=30)
+
+    @model_validator(mode="after")
+    def _ends_after_it_starts(self):
+        if self.end <= self.start:
+            raise ValueError("A legenda tem de acabar depois de começar")
+        return self
+
+
+class CueOut(BaseModel):  # what is stored must always be readable: validation is only for what comes in
+    start: float
+    end: float
+    text: str
+    styles: list[WordStyle] = []
+
+
+class RenderIn(BaseModel):
+    retranscribe: bool = False
+
+
+class ClipOut(BaseModel):
+    id: uuid.UUID
+    event_id: uuid.UUID
+    streamer_id: uuid.UUID
+    username: str
+    platform: str
+    stream_url: str
+    livestream_id: uuid.UUID | None
+    start_at: datetime
+    end_at: datetime
+    duration_seconds: float | None
+    width: int | None
+    height: int | None
+    size_bytes: int | None
+    has_video: bool
+    engagement: float
+    category_name: str | None
+    status: str
+    error: str | None
+    subtitle_language: str | None
+    subtitle_error: str | None
+    transcript: str | None
+    subtitles: list[CueOut] | None
+    title: str | None
+    caption: str | None
+    hashtags: str | None
+    background_blur: int
+    background_dim: int
+    created_at: datetime
+    rendered_at: datetime | None
+    reviewed_at: datetime | None
+
+
+class ClipUpdate(BaseModel):
+    status: Literal["READY_FOR_REVIEW", "APPROVED", "REJECTED"] | None = None
+    title: str | None = Field(default=None, max_length=100)
+    caption: str | None = Field(default=None, max_length=2200)
+    hashtags: str | None = Field(default=None, max_length=500)
+    subtitles: list[CueBody] | None = Field(default=None, max_length=500)
+    background_blur: int | None = Field(default=None, **BLUR)
+    background_dim: int | None = Field(default=None, **DIM)
+
+
+def _clean_cues(cues: list[CueBody], duration: float | None) -> list[dict]:
+    """In time order and inside the clip; a subtitle ends when the next one starts. Emptied lines go away."""
+    kept = sorted((c for c in cues if c.text.strip()), key=lambda c: c.start)
+    out: list[dict] = []
+    for i, cue in enumerate(kept):
+        if duration is not None and cue.start >= duration:
+            raise HTTPException(422, f"A legenda «{cue.text.strip()}» começa depois do fim do clip")
+        following = kept[i + 1].start if i + 1 < len(kept) else None
+        if following == cue.start:
+            raise HTTPException(422, f"Há duas legendas a começar ao mesmo tempo ({cue.start:g} s)")
+        limits = [cue.end] + [v for v in (following, duration) if v is not None]
+        item = {"start": cue.start, "end": min(limits), "text": cue.text.strip()}
+        styles = [s.model_dump() for s in cue.styles if s.word < len(item["text"].split())]
+        out.append({**item, "styles": styles} if styles else item)
+    return out
+
+
+def _out(c: Clip, st: Streamer, e: DetectedEvent) -> ClipOut:
+    return ClipOut(
+        id=c.id, event_id=c.event_id, streamer_id=c.streamer_id, username=st.display_name or st.username,
+        platform=c.platform, stream_url=st.stream_url, livestream_id=c.livestream_id, start_at=c.start_at,
+        end_at=c.end_at, duration_seconds=c.duration_seconds, width=c.width, height=c.height,
+        size_bytes=c.size_bytes, has_video=bool(c.video_path), engagement=c.engagement,
+        category_name=e.category_name, status=c.status, error=c.error, subtitle_language=c.subtitle_language,
+        subtitle_error=c.subtitle_error,
+        transcript=" ".join(cue["text"] for cue in c.subtitle_cues) if c.subtitle_cues else None,
+        subtitles=repair_cue_times(c.subtitle_cues) if c.subtitle_cues is not None else None,
+        title=c.title, caption=c.caption, hashtags=c.hashtags, background_blur=c.background_blur,
+        background_dim=c.background_dim, created_at=c.created_at,
+        rendered_at=c.rendered_at, reviewed_at=c.reviewed_at,
+    )
+
+
+def _one(session: Session, clip_id: uuid.UUID) -> tuple[Clip, Streamer, DetectedEvent]:
+    row = session.execute(_query().where(Clip.id == clip_id)).first()
+    if row is None:
+        raise HTTPException(404, "Clip não encontrado")
+    return row
+
+
+def _query():
+    return (select(Clip, Streamer, DetectedEvent)
+            .join(Streamer, Clip.streamer_id == Streamer.id)
+            .join(DetectedEvent, Clip.event_id == DetectedEvent.id))
+
+
+@router.post("/moments/{moment_id}/clip", response_model=ClipOut, status_code=201)
+def request_clip(moment_id: uuid.UUID, request: Request, response: Response,
+                 session: Session = Depends(get_session), user: str = CurrentUser):
+    e = session.get(DetectedEvent, moment_id)
+    if e is None:
+        raise HTTPException(404, "Momento não encontrado")
+    st = session.get(Streamer, e.streamer_id)
+    if st.permission_status != PermissionStatus.GRANTED.value:
+        raise HTTPException(403, "Este streamer não tem permissão registada para clips")
+    existing = session.scalars(select(Clip).where(Clip.event_id == e.id)).first()
+    if existing is not None and existing.status != ClipStatus.FAILED.value:
+        response.status_code = 200
+        return _out(existing, st, e)
+    if e.rating != "good":
+        raise HTTPException(409, "Só se geram clips de momentos avaliados como bons")
+    if not e.footage_path:
+        raise HTTPException(409, "Este momento já não tem vídeo")
+    settings = request.app.state.settings
+    used = session.scalar(select(func.coalesce(func.sum(Clip.size_bytes), 0)))
+    if used >= settings.clips_max_total_gb * 1024**3:
+        raise HTTPException(409, "Limite de espaço dos clips atingido: apaga alguns primeiro")
+    if existing is not None:  # a failed attempt: try again
+        existing.status, existing.error = ClipStatus.DETECTED.value, None
+        response.status_code = 200
+        clip = existing
+    else:
+        clip = Clip(event_id=e.id, streamer_id=e.streamer_id, livestream_id=e.livestream_id, platform=e.platform,
+                    start_at=e.window_start, end_at=e.window_end, engagement=e.engagement,
+                    background_blur=settings.clip_background_blur, background_dim=settings.clip_background_dim)
+        session.add(clip)
+        session.flush()
+    audit(session, user, "clip.requested", "clip", clip.id, {"moment": str(e.id), "streamer": st.username})
+    session.commit()
+    return _out(clip, st, e)
+
+
+@router.get("/clips", response_model=list[ClipOut])
+def list_clips(
+    streamer_id: uuid.UUID | None = None,
+    platform: str | None = None,
+    status: ClipStatus | None = None,
+    date_from: datetime | None = None,
+    date_to: datetime | None = None,
+    sort: Literal["recent", "engagement"] = "recent",
+    limit: int = Query(100, ge=1, le=200),
+    offset: int = Query(0, ge=0),
+    session: Session = Depends(get_session),
+):
+    q = _query()
+    if streamer_id:
+        q = q.where(Clip.streamer_id == streamer_id)
+    if platform:
+        q = q.where(Clip.platform == platform)
+    if status:
+        q = q.where(Clip.status == status.value)
+    if date_from:
+        q = q.where(Clip.start_at >= date_from)
+    if date_to:
+        q = q.where(Clip.start_at <= date_to)
+    order = Clip.engagement.desc() if sort == "engagement" else Clip.start_at.desc()
+    q = q.order_by(order, Clip.start_at.desc()).limit(limit).offset(offset)
+    return [_out(*row) for row in session.execute(q).all()]
+
+
+@router.patch("/clips/{clip_id}", response_model=ClipOut)
+def update_clip(clip_id: uuid.UUID, body: ClipUpdate, session: Session = Depends(get_session),
+                user: str = CurrentUser):
+    clip, st, e = _one(session, clip_id)
+    for field in body.model_fields_set & {"title", "caption", "hashtags"}:
+        setattr(clip, field, (getattr(body, field) or "").strip() or None)
+    if body.background_blur is not None:
+        clip.background_blur = body.background_blur
+    if body.background_dim is not None:
+        clip.background_dim = body.background_dim
+    if body.subtitles is not None:
+        clip.subtitle_cues = _clean_cues(body.subtitles, clip.duration_seconds)
+        clip.subtitle_error = None
+    if body.status is not None:
+        if clip.status not in REVIEWABLE:
+            raise HTTPException(409, "O clip ainda não está pronto para rever")
+        if body.status == ClipStatus.APPROVED.value and st.permission_status != PermissionStatus.GRANTED.value:
+            raise HTTPException(403, "Este streamer não tem permissão registada para clips")
+        clip.status = body.status
+        clip.reviewed_at = None if body.status == ClipStatus.READY_FOR_REVIEW.value else utcnow()
+        audit(session, user, "clip.reviewed", "clip", clip.id, {"status": body.status, "streamer": st.username})
+    session.commit()
+    return _out(clip, st, e)
+
+
+@router.post("/clips/{clip_id}/render", response_model=ClipOut)
+def render_again(clip_id: uuid.UUID, body: RenderIn | None = None, session: Session = Depends(get_session),
+                 user: str = CurrentUser):
+    """Back to the queue, with the current title and subtitles. The old video stays until the new one is ready."""
+    clip, st, e = _one(session, clip_id)
+    if clip.status not in REVIEWABLE | {ClipStatus.FAILED.value}:
+        raise HTTPException(409, "O clip já está na fila")
+    if not e.footage_path:
+        raise HTTPException(409, "O vídeo deste momento já não existe")
+    clip.status, clip.error, clip.reviewed_at = ClipStatus.DETECTED.value, None, None
+    if body is not None and body.retranscribe:
+        clip.subtitle_cues, clip.subtitle_language, clip.subtitle_error = None, None, None
+    audit(session, user, "clip.requested", "clip", clip.id, {"moment": str(e.id), "streamer": st.username, "again": True})
+    session.commit()
+    return _out(clip, st, e)
+
+
+@router.delete("/clips/{clip_id}", status_code=204)
+def delete_clip(clip_id: uuid.UUID, request: Request, session: Session = Depends(get_session),
+                user: str = CurrentUser):
+    clip, st, _ = _one(session, clip_id)
+    if clip.status == ClipStatus.PROCESSING.value:
+        raise HTTPException(409, "O clip está a ser gerado: tenta daqui a pouco")
+    audit(session, user, "clip.deleted", "clip", clip.id, {"streamer": st.username})
+    remove_clip(session, request.app.state.settings.media_dir, clip)
+    session.commit()
+
+
+@router.get("/clips/{clip_id}/background-preview")
+def preview_background(clip_id: uuid.UUID, request: Request, blur: int = Query(12, **BLUR), dim: int = Query(8, **DIM),
+                       at: float = Query(20, ge=0, le=3600), session: Session = Depends(get_session)):
+    """How the clip looks with this background, in a fraction of a second. Changes nothing."""
+    _, _, e = _one(session, clip_id)
+    settings = request.app.state.settings
+    source = stored_file(settings.media_dir, e.footage_path)
+    if source is None:
+        raise HTTPException(404, "O vídeo deste momento já não existe")
+    try:
+        image = background_preview(source, at, RenderConfig(ffmpeg=settings.ffmpeg_path), blur, dim)
+    except RenderError as exc:
+        raise HTTPException(503, "Não foi possível gerar a pré-visualização") from exc
+    return Response(image, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@router.get("/clips/{clip_id}/video")
+def clip_video(clip_id: uuid.UUID, request: Request, session: Session = Depends(get_session)):
+    clip, st, _ = _one(session, clip_id)
+    path = stored_file(request.app.state.settings.media_dir, clip.video_path)
+    if path is None:
+        raise HTTPException(404, "Sem vídeo para este clip")
+    name = re.sub(r"[^A-Za-z0-9_-]", "", st.username) or "clip"
+    return FileResponse(path, media_type="video/mp4",
+                        filename=f"clip-{name}-{clip.start_at:%Y%m%d-%H%M%S}.mp4")

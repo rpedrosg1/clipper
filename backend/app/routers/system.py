@@ -8,17 +8,20 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.deps import audit, get_session
-from app.models import ACTIVE_RECORDING, Livestream, Recording, Streamer, SystemConfiguration, utcnow
+from app.models import ACTIVE_RECORDING, Clip, ClipStatus, Livestream, Recording, Streamer, SystemConfiguration, utcnow
 from app.platforms.simulated import PLATFORM_KEY
 from app.security import CurrentUser
 from app.chat.worker import HEARTBEAT_KEY as CHAT_HEARTBEAT_KEY
 from app.chat.youtube import HEARTBEAT_KEY as YOUTUBE_CHAT_HEARTBEAT_KEY
+from app.clips.worker import HEARTBEAT_KEY as CLIPS_HEARTBEAT_KEY
 from app.recording.manager import HEARTBEAT_KEY as RECORDER_HEARTBEAT_KEY
 from app.platforms.twitch_user import TwitchUserTokenStore
 from app.services.monitor import HEARTBEAT_KEY
 from app.services.sse import sse_stream
 
 router = APIRouter(prefix="/api", tags=["system"], dependencies=[CurrentUser])
+
+CLIPS_ALIVE_SECONDS = 60
 
 
 @router.get("/overview")
@@ -98,6 +101,11 @@ async def discord_test(request: Request, session: Session = Depends(get_session)
     return {"ok": True, "channels": channels}
 
 
+def _clips_waiting(session: Session) -> int:
+    return session.scalar(select(func.count()).select_from(Clip).where(
+        Clip.status.in_((ClipStatus.DETECTED.value, ClipStatus.PROCESSING.value))))
+
+
 @router.get("/system/health")
 async def health(request: Request, session: Session = Depends(get_session)):
     settings = request.app.state.settings
@@ -150,6 +158,17 @@ async def health(request: Request, session: Session = Depends(get_session)):
         chat_youtube.update({k: v for k, v in yt_hb.value.items() if k in chat_youtube})
         chat_youtube["running"] = age < 60
 
+    clips_hb = session.get(SystemConfiguration, CLIPS_HEARTBEAT_KEY)
+    clips_age = _age(clips_hb.value if clips_hb else None)
+    clips = {
+        "running": clips_age is not None and clips_age < CLIPS_ALIVE_SECONDS,
+        "queued": _clips_waiting(session),
+        "ready": session.scalar(select(func.count()).select_from(Clip).where(
+            Clip.status == ClipStatus.READY_FOR_REVIEW.value)),
+        "bytes": session.scalar(select(func.coalesce(func.sum(Clip.size_bytes), 0))),
+        "limit_bytes": int(settings.clips_max_total_gb * 1024**3),
+    }
+
     media = Path(settings.media_dir)
     media.mkdir(parents=True, exist_ok=True)
     usage = shutil.disk_usage(media)
@@ -164,7 +183,7 @@ async def health(request: Request, session: Session = Depends(get_session)):
         row = session.get(SystemConfiguration, PLATFORM_KEY)
         sim_mode = (row.value if row else {}).get("mode", "ok")
     return {"database": database, "redis": redis, "monitor": monitor, "recorder": recorder, "chat": chat,
-            "chat_youtube": chat_youtube, "disk": disk,
+            "chat_youtube": chat_youtube, "clips": clips, "disk": disk, "api": request.app.state.api_errors.summary(),
             "simulation_enabled": settings.simulation_enabled, "simulation_mode": sim_mode}
 
 
@@ -246,6 +265,18 @@ def alerts(request: Request, session: Session = Depends(get_session)):
                 "/saude")
         elif youtube_recording and yt.value.get("paused"):
             add("youtube_chat_paused", "warning", yt.value.get("last_error") or "Chat do YouTube em pausa.", "/saude")
+
+    api = request.app.state.api_errors.summary()
+    if not api["ok"]:
+        last = api["last"]
+        add("api_errors", "error", f"A API teve {api['errors']} erro(s) interno(s) nos últimos "
+            f"{api['window_minutes']} min (último: {last['method']} {last['path']}).", "/saude")
+
+    if _clips_waiting(session):
+        clips = session.get(SystemConfiguration, CLIPS_HEARTBEAT_KEY)
+        age = _age(clips.value if clips else None)
+        if age is None or age > CLIPS_ALIVE_SECONDS:
+            add("clips_stopped", "error", "O gerador de clips não está a correr: há clips à espera.", "/saude")
 
     media = Path(settings.media_dir)
     media.mkdir(parents=True, exist_ok=True)

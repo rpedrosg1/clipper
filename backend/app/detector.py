@@ -37,6 +37,8 @@ async def main() -> None:
             engagement_threshold=settings.detection_engagement_threshold,
             merge_gap_seconds=settings.detection_merge_gap_seconds,
             audio_lookback_seconds=settings.detection_audio_lookback_seconds,
+            audio_low_db=settings.detection_audio_low_db,
+            audio_high_db=settings.detection_audio_high_db,
         ),
         chat=ChatStore(f"{settings.media_dir}/chat"),
         chat_offset_seconds=settings.detection_chat_offset_seconds,

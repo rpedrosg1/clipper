@@ -4,6 +4,7 @@ from datetime import datetime, timezone
 
 from sqlalchemy import (
     JSON,
+    BigInteger,
     Boolean,
     DateTime,
     Float,
@@ -207,6 +208,49 @@ class DetectedEvent(Base):
     rated_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     error: Mapped[str | None] = mapped_column(String(500))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+
+
+class ClipStatus(str, enum.Enum):
+    DETECTED = "DETECTED"  # requested, waiting for the worker
+    PROCESSING = "PROCESSING"
+    READY_FOR_REVIEW = "READY_FOR_REVIEW"
+    APPROVED = "APPROVED"
+    REJECTED = "REJECTED"
+    PUBLISHED = "PUBLISHED"
+    FAILED = "FAILED"
+
+
+class Clip(Base):
+    """A vertical video made from one moment. Approving it publishes nothing."""
+
+    __tablename__ = "clips"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    event_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("detected_events.id", ondelete="CASCADE"), unique=True)
+    streamer_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("streamers.id", ondelete="CASCADE"), index=True)
+    livestream_id: Mapped[uuid.UUID | None] = mapped_column(Uuid, ForeignKey("livestreams.id", ondelete="SET NULL"))
+    platform: Mapped[str] = mapped_column(String(16))
+    start_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    end_at: Mapped[datetime] = mapped_column(UTCDateTime)
+    engagement: Mapped[float] = mapped_column(Float)
+    status: Mapped[str] = mapped_column(String(20), default=ClipStatus.DETECTED.value, index=True)
+    video_path: Mapped[str | None] = mapped_column(String(300))
+    duration_seconds: Mapped[float | None] = mapped_column(Float)
+    width: Mapped[int | None] = mapped_column(Integer)
+    height: Mapped[int | None] = mapped_column(Integer)
+    size_bytes: Mapped[int | None] = mapped_column(BigInteger)
+    subtitle_language: Mapped[str | None] = mapped_column(String(16))
+    subtitle_cues: Mapped[list | None] = mapped_column(JSON)
+    subtitle_error: Mapped[str | None] = mapped_column(String(300))
+    title: Mapped[str | None] = mapped_column(String(100))
+    caption: Mapped[str | None] = mapped_column(String(2200))
+    hashtags: Mapped[str | None] = mapped_column(String(500))
+    background_blur: Mapped[int] = mapped_column(Integer, default=12, server_default="12")
+    background_dim: Mapped[int] = mapped_column(Integer, default=8, server_default="8")
+    error: Mapped[str | None] = mapped_column(String(500))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    rendered_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
 
 class IntegrationCredential(Base):

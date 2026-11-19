@@ -6,6 +6,7 @@ from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
+from app.clips.storage import remove_streamer_clips
 from app.deps import audit, get_session
 from app.models import (
     AuditLog,
@@ -167,11 +168,12 @@ def update_streamer(
 
 @router.delete("/streamers/{streamer_id}", status_code=204)
 def delete_streamer(
-    streamer_id: uuid.UUID, session: Session = Depends(get_session), user: str = CurrentUser
+    streamer_id: uuid.UUID, request: Request, session: Session = Depends(get_session), user: str = CurrentUser
 ):
     st = get_or_404(session, streamer_id)
     audit(session, user, "streamer.deleted", "streamer", st.id,
           {"platform": st.platform, "username": st.username})
+    remove_streamer_clips(session, request.app.state.settings.media_dir, st.id)
     session.delete(st)
     session.commit()
 

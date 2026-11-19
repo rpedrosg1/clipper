@@ -112,7 +112,7 @@ export interface PlatformCaps {
 
 export interface Integrations {
   platforms: PlatformCaps[];
-  discord: { configured: boolean; channels?: { general: boolean; moments: boolean; alerts: boolean } };
+  discord: { configured: boolean; channels?: { general: boolean; moments: boolean; clips?: boolean; alerts: boolean } };
 }
 
 export interface PlatformHealth {
@@ -158,6 +158,13 @@ export interface Health {
     paused: boolean;
     last_error: string | null;
   };
+  api: {
+    ok: boolean;
+    errors: number;
+    window_minutes: number;
+    last: { at: string; method: string; path: string; error: string } | null;
+  };
+  clips: { running: boolean; queued: number; ready: number; bytes: number; limit_bytes: number };
   disk: { path: string; total_bytes: number; free_bytes: number; used_percent: number };
   simulation_enabled: boolean;
   simulation_mode: 'ok' | 'error' | 'rate_limited' | null;
@@ -178,7 +185,7 @@ export interface Moment {
   window_start: string;
   window_end: string;
   event_type: string;
-  signals: Record<string, { value: number; z: number; score: number }>;
+  signals: Record<string, { value: number; z?: number; above_db?: number; score: number }>;
   confidence: number;
   engagement: number;
   status: string;
@@ -190,6 +197,59 @@ export interface Moment {
   category_name: string | null;
   topic_followed: boolean;
   discovered_via: string | null;
+  clip_id: string | null;
+  clip_status: ClipStatus | null;
+}
+
+export type ClipStatus = 'DETECTED' | 'PROCESSING' | 'READY_FOR_REVIEW' | 'APPROVED' | 'REJECTED' | 'PUBLISHED' | 'FAILED';
+
+export type WordColor = 'yellow' | 'green' | 'red' | 'blue' | 'pink';
+
+export interface WordStyle {
+  word: number;
+  color?: WordColor | null;
+  big?: boolean;
+  bold?: boolean;
+}
+
+export interface ClipCue {
+  start: number;
+  end: number;
+  text: string;
+  styles?: WordStyle[];
+}
+
+export interface Clip {
+  id: string;
+  event_id: string;
+  streamer_id: string;
+  username: string;
+  platform: Platform;
+  stream_url: string;
+  livestream_id: string | null;
+  start_at: string;
+  end_at: string;
+  duration_seconds: number | null;
+  width: number | null;
+  height: number | null;
+  size_bytes: number | null;
+  has_video: boolean;
+  engagement: number;
+  category_name: string | null;
+  status: ClipStatus;
+  error: string | null;
+  subtitle_language: string | null;
+  subtitle_error: string | null;
+  transcript: string | null;
+  subtitles: ClipCue[] | null;
+  title: string | null;
+  caption: string | null;
+  hashtags: string | null;
+  background_blur: number;
+  background_dim: number;
+  created_at: string;
+  rendered_at: string | null;
+  reviewed_at: string | null;
 }
 
 export interface MomentCategory {

@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.deps import audit, get_session
-from app.models import DetectedEvent, Streamer, Topic, utcnow
+from app.models import Clip, DetectedEvent, Streamer, Topic, utcnow
 from app.security import CurrentUser
 
 router = APIRouter(prefix="/api", tags=["moments"], dependencies=[CurrentUser])
@@ -40,6 +40,8 @@ class MomentOut(BaseModel):
     category_name: str | None
     topic_followed: bool  # the category is one of the followed topics
     discovered_via: str | None  # topic that brought this streamer in
+    clip_id: uuid.UUID | None
+    clip_status: str | None
 
 
 class RatingIn(BaseModel):
@@ -51,7 +53,13 @@ def _followed(session: Session) -> set[str]:
     return set(session.scalars(select(Topic.category_id)))
 
 
-def _out(e: DetectedEvent, st: Streamer, followed: set[str]) -> MomentOut:
+def _clips(session: Session, event_ids: list[uuid.UUID]) -> dict[uuid.UUID, tuple[uuid.UUID, str]]:
+    rows = session.execute(select(Clip.event_id, Clip.id, Clip.status).where(Clip.event_id.in_(event_ids)))
+    return {event_id: (clip_id, status) for event_id, clip_id, status in rows}
+
+
+def _out(e: DetectedEvent, st: Streamer, followed: set[str], clips: dict) -> MomentOut:
+    clip_id, clip_status = clips.get(e.id, (None, None))
     return MomentOut(
         id=e.id, streamer_id=e.streamer_id, username=st.display_name or st.username, platform=e.platform,
         livestream_id=e.livestream_id, event_at=e.event_at, window_start=e.window_start,
@@ -59,6 +67,7 @@ def _out(e: DetectedEvent, st: Streamer, followed: set[str]) -> MomentOut:
         engagement=e.engagement, status=e.status, error=e.error, has_footage=bool(e.footage_path),
         rating=e.rating, rating_note=e.rating_note, category_id=e.category_id, category_name=e.category_name,
         topic_followed=e.category_id in followed, discovered_via=st.discovered_via,
+        clip_id=clip_id, clip_status=clip_status,
     )
 
 
@@ -90,7 +99,9 @@ def list_moments(
     order = DetectedEvent.engagement.desc() if sort == "engagement" else DetectedEvent.event_at.desc()
     q = q.order_by(order, DetectedEvent.event_at.desc()).limit(limit).offset(offset)
     followed = _followed(session)
-    return [_out(e, st, followed) for e, st in session.execute(q).all()]
+    rows = session.execute(q).all()
+    clips = _clips(session, [e.id for e, _ in rows])
+    return [_out(e, st, followed, clips) for e, st in rows]
 
 
 @router.get("/moments/categories")
@@ -133,7 +144,7 @@ def rate_moment(moment_id: uuid.UUID, body: RatingIn, session: Session = Depends
     audit(session, user, "moment.rated", "detected_event", e.id,
           {"rating": body.rating, "engagement": e.engagement, "type": e.event_type})
     session.commit()
-    return _out(e, session.get(Streamer, e.streamer_id), _followed(session))
+    return _out(e, session.get(Streamer, e.streamer_id), _followed(session), _clips(session, [e.id]))
 
 
 @router.get("/moments/{moment_id}/footage")

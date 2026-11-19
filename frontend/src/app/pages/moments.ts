@@ -1,11 +1,11 @@
 import { Component, DestroyRef, ElementRef, OnInit, computed, inject, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { ActivatedRoute, Router } from '@angular/router';
+import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Api } from '../api';
 import { Events } from '../events';
 import { Moment, MomentCategory, MomentsSummary, Streamer } from '../models';
 import { MomentsState } from '../moments-state';
-import { PLATFORM_LABEL, errorMessage, formatDateTime, formatRelative } from '../util';
+import { CLIP_STATUS_LABEL, PLATFORM_LABEL, errorMessage, formatDateTime, formatRelative } from '../util';
 
 const TYPE_LABEL: Record<string, string> = {
   combined: 'Vários sinais',
@@ -25,6 +25,7 @@ const STATUS_LABEL: Record<string, string> = {
   DISCARDED: 'Descartado',
   FAILED: 'Falhou',
 };
+const ACTIVE_SIGNAL_SCORE = 0.25; // same rule as the detector (active_score)
 const SAFETY_REFRESH_MS = 30_000; // in case a real-time event was missed
 
 type MomentSort = 'recent' | 'engagement';
@@ -40,6 +41,7 @@ function savedSort(): MomentSort {
 
 @Component({
   selector: 'app-moments',
+  imports: [RouterLink],
   template: `
     <h1>Momentos</h1>
     <p class="sub">
@@ -64,6 +66,11 @@ function savedSort(): MomentSort {
             ▶ Avaliar os que faltam
           </button>
           <span class="muted"> · 👍 / 👎 afinam o limiar e os pesos da deteção.</span>
+        </p>
+      }
+      @if (s.good > 0 && rating() !== 'good') {
+        <p>
+          <button class="btn small" type="button" (click)="setRating('good')">🎬 Gerar clips dos bons ({{ s.good }})</button>
         </p>
       }
     }
@@ -166,11 +173,11 @@ function savedSort(): MomentSort {
               </td>
               <td class="num m-score">
                 <b>{{ pct(m.engagement) }}</b>
-                <div class="muted" title="Confiança: quantos sinais concordam">conf. {{ pct(m.confidence) }}</div>
+                <div class="muted" title="Quantos sinais subiram ao mesmo tempo neste momento">{{ agreeing(m) }}</div>
               </td>
               <td class="m-signals">
                 @for (s of signalList(m); track s.name) {
-                  <div class="sig" [attr.title]="s.label + ': z = ' + s.z">
+                  <div class="sig" [attr.title]="signalTitle(s)">
                     <span class="sig-name">{{ s.label }}</span>
                     <span class="meter sig-meter"><i [style.width.%]="s.score * 100"></i></span>
                   </div>
@@ -188,6 +195,17 @@ function savedSort(): MomentSort {
                         title="Bom momento" (click)="rate(m, 'good')">👍</button>
                 <button class="btn small" type="button" [class.danger]="m.rating === 'bad'" [attr.aria-pressed]="m.rating === 'bad'"
                         title="Mau momento" (click)="rate(m, 'bad')">👎</button>
+                @if (m.rating === 'good' && m.has_footage || m.clip_id) {
+                  <div class="m-clip">
+                    @if (m.clip_id && m.clip_status !== 'FAILED') {
+                      <a class="btn small" routerLink="/clips">🎬 {{ clipLabel(m) }}</a>
+                    } @else {
+                      <button class="btn small" type="button" [disabled]="requesting().has(m.id)" (click)="generateClip(m)">
+                        🎬 {{ m.clip_id ? 'Tentar de novo' : 'Gerar clip' }}
+                      </button>
+                    }
+                  </div>
+                }
               </td>
             </tr>
           } @empty {
@@ -229,6 +247,11 @@ function savedSort(): MomentSort {
           <button class="btn small" type="button" (click)="seekPeak(video, m)" title="O pico está a {{ peakOffset(m) }} s do início">
             ⏩ Ir para o pico <kbd>P</kbd>
           </button>
+          @if (m.rating === 'good' && !m.clip_id) {
+            <button class="btn small" type="button" [disabled]="requesting().has(m.id)" (click)="generateClip(m)">🎬 Gerar clip</button>
+          } @else if (m.clip_id) {
+            <a class="btn small" routerLink="/clips">🎬 {{ clipLabel(m) }}</a>
+          }
           <span class="spacer"></span>
           <a class="btn small" [href]="'/api/moments/' + m.id + '/footage'" download>Descarregar</a>
           <button class="btn small" type="button" (click)="openPrevious()" [disabled]="!history().length"
@@ -271,6 +294,7 @@ export class Moments implements OnInit {
   protected loaded = signal(false);
   protected error = signal<string | null>(null);
   protected now = signal(Date.now());
+  protected requesting = signal<Set<string>>(new Set());
   protected current = computed(() => this.rows().find((m) => m.id === this.playing()) ?? null);
 
   private known: Set<string> | null = null; // ids seen on the first load
@@ -278,7 +302,7 @@ export class Moments implements OnInit {
 
   constructor() {
     this.events.stream.pipe(takeUntilDestroyed()).subscribe((e) => {
-      if (e.type === 'event.detected' || e.type === 'events.reconnected') void this.load();
+      if (e.type === 'event.detected' || e.type === 'clip.updated' || e.type === 'events.reconnected') void this.load();
     });
     const refresh = setInterval(() => void this.load(), SAFETY_REFRESH_MS);
     const clock = setInterval(() => this.now.set(Date.now()), 30_000);
@@ -293,6 +317,7 @@ export class Moments implements OnInit {
     this.streamerId.set(q.get('streamer') ?? '');
     this.livestreamId.set(q.get('livestream') ?? '');
     if (this.streamerId() || this.livestreamId()) this.rating.set(''); // "7 momentos ›" must show all 7
+    if (q.get('avaliacao') === 'good') this.rating.set('good');
     try {
       this.streamers.set(await this.api.streamers());
     } catch (e) {
@@ -469,13 +494,35 @@ export class Moments implements OnInit {
     }
   }
 
+  // ------------------------------------------------------------ clips
+  async generateClip(m: Moment): Promise<void> {
+    this.requesting.update((s) => new Set(s).add(m.id));
+    try {
+      const clip = await this.api.requestClip(m.id);
+      this.rows.update((rows) => rows.map((r) => (r.id === m.id ? { ...r, clip_id: clip.id, clip_status: clip.status } : r)));
+      this.error.set(null);
+    } catch (e) {
+      this.error.set(errorMessage(e));
+    } finally {
+      this.requesting.update((s) => new Set([...s].filter((id) => id !== m.id)));
+    }
+  }
+
   // ------------------------------------------------------------ view helpers
+  protected clipLabel = (m: Moment) => (m.clip_status ? CLIP_STATUS_LABEL[m.clip_status] : 'Clip');
   private seen(id: string): void {
     if (this.fresh().has(id)) this.fresh.update((s) => new Set([...s].filter((x) => x !== id)));
   }
   protected isNew = (m: Moment) => this.fresh().has(m.id);
   protected signalList(m: Moment) {
     return Object.entries(m.signals).map(([name, s]) => ({ name, label: SIGNAL_LABEL[name] ?? name, ...s }));
+  }
+  protected signalTitle(s: { label: string; z?: number; above_db?: number }): string {
+    return s.above_db !== undefined ? `${s.label}: ${s.above_db} dB acima do normal` : `${s.label}: z = ${s.z}`;
+  }
+  protected agreeing(m: Moment): string {
+    const all = Object.values(m.signals);
+    return `${all.filter((s) => s.score > ACTIVE_SIGNAL_SCORE).length} de ${all.length} sinais`;
   }
   protected relative = (iso: string) => formatRelative(iso, this.now());
   protected platform = (p: string) => PLATFORM_LABEL[p as keyof typeof PLATFORM_LABEL] ?? p;

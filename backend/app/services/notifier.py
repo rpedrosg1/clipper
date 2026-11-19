@@ -13,6 +13,7 @@ COLOR_TEST = 0x2F4BFF
 COLOR_RECORDING = 0x16A34A
 COLOR_FAILED = 0xB91C1C
 COLOR_MOMENT = 0xF59E0B
+COLOR_CLIP = 0x7C3AED
 MOMENT_LABEL = {"combined": "Vários sinais", "audio_spike": "Pico de áudio", "chat_spike": "Pico de chat",
                 "reaction": "Reações no chat"}
 
@@ -36,9 +37,10 @@ def _fmt_duration(seconds: int) -> str:
 
 class DiscordNotifier:
     def __init__(self, webhook_url: str | None, client: httpx.AsyncClient | None = None,
-                 moments_url: str | None = None, alerts_url: str | None = None):
+                 moments_url: str | None = None, alerts_url: str | None = None, clips_url: str | None = None):
         self._url = webhook_url
         self._moments_url = moments_url
+        self._clips_url = clips_url
         self._alerts_url = alerts_url or webhook_url
         self._alerts_own = bool(alerts_url)
         self._client = client or httpx.AsyncClient(timeout=10)
@@ -49,7 +51,8 @@ class DiscordNotifier:
 
     @property
     def channels(self) -> dict[str, bool]:
-        return {"general": bool(self._url), "moments": bool(self._moments_url), "alerts": self._alerts_own}
+        return {"general": bool(self._url), "moments": bool(self._moments_url), "clips": bool(self._clips_url),
+                "alerts": self._alerts_own}
 
     async def _send(self, embed: dict, url: str | None = None) -> bool:
         url = url or self._url
@@ -152,6 +155,26 @@ class DiscordNotifier:
             url=self._moments_url,
         )
 
+    async def clip_ready(self, *, streamer_name: str, platform: str, engagement: float, duration_seconds: float,
+                         category: str | None, link: str) -> bool:
+        """Only to the clips channel. Reviewing and approving stay in the dashboard."""
+        if not self._clips_url:
+            return False
+        about = f"{category} · " if category else ""
+        return await self._send(
+            {
+                "title": f"Clip pronto: {streamer_name}",
+                "url": link,
+                "description": f"{about}{round(duration_seconds)} s · pontuação {round(engagement * 100)}%",
+                "color": COLOR_CLIP,
+                "fields": [
+                    {"name": "Plataforma", "value": platform, "inline": True},
+                    {"name": "Ver e rever", "value": link, "inline": True},
+                ],
+            },
+            url=self._clips_url,
+        )
+
     async def test(self, dashboard_url: str) -> bool:
         return await self._send(
             {
@@ -167,6 +190,8 @@ class DiscordNotifier:
         channels = {"general": (self._url, "geral (diretos e gravações)")}
         if self._moments_url:
             channels["moments"] = (self._moments_url, "momentos detetados")
+        if self._clips_url:
+            channels["clips"] = (self._clips_url, "clips prontos")
         if self._alerts_own:
             channels["alerts"] = (self._alerts_url, "alertas e falhas")
         result = {}
