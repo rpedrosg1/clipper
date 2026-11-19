@@ -3,8 +3,10 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Api } from '../api';
 import { Events } from '../events';
-import { Moment, MomentCategory, MomentsSummary, Streamer } from '../models';
+import { ClipTemplate, Moment, MomentCategory, MomentsSummary, Streamer } from '../models';
 import { MomentsState } from '../moments-state';
+import { CLIP_TEMPLATES, ClipFormat, lastClipFormat, rememberClipFormat, visibleWidth } from '../clip-formats';
+import { LayoutPreview } from '../layout-preview';
 import { CLIP_STATUS_LABEL, PLATFORM_LABEL, errorMessage, formatDateTime, formatRelative } from '../util';
 
 const TYPE_LABEL: Record<string, string> = {
@@ -41,7 +43,7 @@ function savedSort(): MomentSort {
 
 @Component({
   selector: 'app-moments',
-  imports: [RouterLink],
+  imports: [RouterLink, LayoutPreview],
   template: `
     <h1>Momentos</h1>
     <p class="sub">
@@ -268,6 +270,51 @@ function savedSort(): MomentSort {
         </p>
       }
     </dialog>
+
+    <dialog #picker class="format-picker" (close)="onPickerClosed()" aria-labelledby="picker-title">
+      @if (picking(); as m) {
+        <header class="player-head">
+          <div>
+            <h2 id="picker-title" style="margin:0">Escolhe o formato</h2>
+            <div class="muted">{{ m.username }}{{ m.category_name ? ', ' + m.category_name : '' }}</div>
+          </div>
+          <button class="btn small" type="button" (click)="closePicker()">Fechar</button>
+        </header>
+        <div class="format-body">
+          <app-layout-preview class="format-preview" [src]="'/api/moments/' + m.id + '/footage'" [template]="format().template"
+                              [cropX]="format().crop_x" [fill]="format().fill" [start]="peakStart(m)"
+                              label="Pré-visualização do formato" />
+          <div class="format-options">
+            <div class="format-choices" role="radiogroup" aria-label="Formato do clip">
+              @for (t of templates; track t.id) {
+                <button class="format-choice" type="button" role="radio" [attr.aria-checked]="format().template === t.id"
+                        [class.on]="format().template === t.id" (click)="changeFormat({ template: t.id })">
+                  <b>{{ t.label }}</b><span class="muted">{{ t.hint }}</span>
+                </button>
+              }
+            </div>
+            @if (format().template === 'fullscreen') {
+              <label class="field">
+                <span>Tamanho da imagem <small class="muted">mostra {{ shown(format().fill) }}% da largura</small></span>
+                <input type="range" min="0" max="1" step="0.05" [value]="format().fill"
+                       (change)="changeFormat({ fill: +$any($event.target).value })" />
+              </label>
+              <label class="field">
+                <span>Parte da imagem</span>
+                <input type="range" min="0" max="1" step="0.01" [value]="format().crop_x"
+                       (change)="changeFormat({ crop_x: +$any($event.target).value })" />
+              </label>
+            }
+            <label class="format-switch">
+              <input class="switch" type="checkbox" role="switch" [checked]="format().subtitles_enabled"
+                     (change)="changeFormat({ subtitles_enabled: $any($event.target).checked })" />
+              Legendas no vídeo
+            </label>
+            <button class="btn primary" type="button" [disabled]="requesting().has(m.id)" (click)="confirmFormat(m)">Gerar clip</button>
+          </div>
+        </div>
+      }
+    </dialog>
   `,
 })
 export class Moments implements OnInit {
@@ -276,6 +323,7 @@ export class Moments implements OnInit {
   private momentsState = inject(MomentsState);
   private dialog = viewChild.required<ElementRef<HTMLDialogElement>>('player');
   private video = viewChild<ElementRef<HTMLVideoElement>>('video');
+  private picker = viewChild.required<ElementRef<HTMLDialogElement>>('picker');
   private route = inject(ActivatedRoute);
   private router = inject(Router);
 
@@ -295,6 +343,11 @@ export class Moments implements OnInit {
   protected error = signal<string | null>(null);
   protected now = signal(Date.now());
   protected requesting = signal<Set<string>>(new Set());
+  protected readonly templates = CLIP_TEMPLATES;
+  protected picking = signal<Moment | null>(null);
+  protected format = signal<ClipFormat>(lastClipFormat());
+  /** The preview starts a little before the peak, the part most likely to end up in the clip. */
+  protected peakStart = (m: Moment) => Math.max(0, (Date.parse(m.event_at) - Date.parse(m.window_start)) / 1000 - 3);
   protected current = computed(() => this.rows().find((m) => m.id === this.playing()) ?? null);
 
   private known: Set<string> | null = null; // ids seen on the first load
@@ -495,14 +548,47 @@ export class Moments implements OnInit {
   }
 
   // ------------------------------------------------------------ clips
-  async generateClip(m: Moment): Promise<void> {
+  /** A new clip starts by choosing its format; a failed one is simply tried again as it was. */
+  generateClip(m: Moment): void {
+    if (m.clip_id) {
+      void this.requestClip(m);
+      return;
+    }
+    this.format.set(lastClipFormat());
+    this.picking.set(m);
+    this.picker().nativeElement.showModal();
+  }
+
+  protected shown = visibleWidth;
+
+  changeFormat(change: { template?: ClipTemplate; subtitles_enabled?: boolean; crop_x?: number; fill?: number }): void {
+    this.format.update((f) => ({ ...f, ...change }));
+  }
+
+  closePicker(): void {
+    this.picker().nativeElement.close();
+  }
+
+  onPickerClosed(): void {
+    this.picking.set(null);
+  }
+
+  async confirmFormat(m: Moment): Promise<void> {
+    rememberClipFormat(this.format());
+    if (await this.requestClip(m, this.format())) this.closePicker();
+  }
+
+  private async requestClip(m: Moment, format?: ClipFormat): Promise<boolean> {
     this.requesting.update((s) => new Set(s).add(m.id));
     try {
-      const clip = await this.api.requestClip(m.id);
+      const clip = await this.api.requestClip(m.id, format);
       this.rows.update((rows) => rows.map((r) => (r.id === m.id ? { ...r, clip_id: clip.id, clip_status: clip.status } : r)));
       this.error.set(null);
+      return true;
     } catch (e) {
       this.error.set(errorMessage(e));
+      this.closePicker(); // the error is shown on the page, behind this window
+      return false;
     } finally {
       this.requesting.update((s) => new Set([...s].filter((id) => id !== m.id)));
     }

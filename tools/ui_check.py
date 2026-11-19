@@ -114,6 +114,22 @@ class Page:
             await self.send("Input.dispatchMouseEvent", type=t, x=x, y=y, button="left", clickCount=1)
 
 
+def live_drawn(sel):
+    """JS: the live preview canvas inside `sel` has a picture (not all black)."""
+    return (f"(() => {{ const c = document.querySelector('{sel} canvas'); if (!c) return false;"
+            " const d = c.getContext('2d').getImageData(0, 0, c.width, c.height).data; let s = 0;"
+            " for (let i = 0; i < d.length; i += 400) s += d[i] + d[i + 1] + d[i + 2]; return s > 0; })()")
+
+
+def live_hash(sel):
+    return (f"(() => {{ const d = document.querySelector('{sel} canvas').getContext('2d').getImageData(0, 0, 360, 640).data;"
+            " let h = 0; for (let i = 0; i < d.length; i += 97) h = (h * 31 + d[i]) | 0; return h; })()")
+
+
+def live_time(sel):
+    return f"document.querySelector('{sel} video')?.currentTime ?? -1"
+
+
 async def main():
     profile = tempfile.mkdtemp(prefix="clipper-ui-")
     chrome = subprocess.Popen([CHROME, "--headless=new", f"--remote-debugging-port={PORT}", f"--user-data-dir={profile}",
@@ -254,7 +270,9 @@ async def main():
             await asyncio.sleep(4)
             after = await p.js("document.querySelectorAll('main tbody tr').length")
             fresh = await p.js("document.querySelector('main tbody tr.fresh')?.innerText.includes('Novo') ?? false")
-            check(f"momento novo aparece sozinho, sem refresh ({before} → {after} linhas)", after == before + 1)
+            # the list shows at most 100 rows: when full, the new one takes the place of the oldest
+            check(f"momento novo aparece sozinho, sem refresh ({before} → {after} linhas)",
+                  after == before + 1 or (before == after == 100 and fresh))
             check("momento novo marcado 'Novo'", fresh)
             await p.shot("5-novo-momento.png")
             subprocess.run(["docker", "compose", "exec", "-T", "detector", "python", "-c", DELETE_TEST_MOMENT],
@@ -289,6 +307,26 @@ async def main():
             if await p.js("document.querySelectorAll('main tbody .m-rate').length") > 0:
                 check("Momentos bons: cada um tem o botão ou o estado do clip",
                       await p.js("[...document.querySelectorAll('main tbody tr')].every(r => !r.querySelector('button[aria-pressed=true]') || r.querySelector('.m-clip') || r.innerText.includes('—'))"))
+            gen = "[...document.querySelectorAll('main tbody button')].find(b => b.innerText.includes('Gerar clip'))"
+            if await p.js(f"!!{gen}"):  # opens the format window only: nothing is requested
+                await p.js(f"{gen}.click()")
+                await asyncio.sleep(1.5)
+                check("Gerar clip: janela de formato com Classic e Full Screen",
+                      await p.js("document.querySelectorAll('dialog.format-picker .format-choice').length === 2"))
+                t0 = await p.js(live_time(".format-preview"))
+                await asyncio.sleep(1)
+                check("Gerar clip: pré-visualização em vídeo a tocar",
+                      await p.js(live_drawn(".format-preview")) and await p.js(live_time(".format-preview")) > t0 >= 0)
+                await p.js("document.querySelector('.format-preview .live-preview-play').click()")  # pause
+                await asyncio.sleep(0.3)
+                before = await p.js(live_hash(".format-preview"))
+                other = "[...document.querySelectorAll('.format-choice')].find(b => b.getAttribute('aria-checked') !== 'true')"
+                await p.js(f"{other}.click()")  # draft only: the format is remembered only when a clip is requested
+                await asyncio.sleep(0.4)
+                check("Gerar clip: mudar o formato muda a pré-visualização logo",
+                      await p.js(live_hash(".format-preview")) != before)
+                await p.shot("8b-formato.png")
+                await p.js("document.querySelector('dialog.format-picker').close()")
             check("menu tem 'Clips'", await p.js("[...document.querySelectorAll('nav a')].some(a => a.innerText.trim() === 'Clips')"))
             await p.goto(BASE + "/clips")
             check("Clips: filtros e colunas", await p.js("document.querySelectorAll('main .field').length === 6 && document.querySelector('main thead').innerText.includes('Rever')"))
@@ -300,6 +338,7 @@ async def main():
                 check(f"Clips: vídeo vertical a tocar ({size})", size == [1080, 1920])
                 box = await p.js("(() => { const r = document.querySelector('dialog.player video').getBoundingClientRect(); return r.height > r.width; })()")
                 check("Clips: pré-visualização em formato vertical", box)
+                check("Clips: formato e legendas no editor", await p.js("document.querySelectorAll('.format-tabs button').length === 2 && !!document.querySelector('.format-switch input')"))
                 check("Clips: campo do título do vídeo", await p.js("document.querySelector('.clip-texts').innerText.includes('Título no topo')"))
                 await p.shot("9-clip-video.png")
                 if await p.js("document.querySelectorAll('.cue-list .cue').length") > 0:
@@ -316,9 +355,44 @@ async def main():
                     await p.shot("9b-clip-editor.png")
                 await p.js("[...document.querySelectorAll('.studio-more summary')].find(s => s.innerText.includes('Fundo')).click()")
                 await asyncio.sleep(1.5)
-                check("Clips: pré-visualização do fundo", await p.js("document.querySelector('.bg-preview')?.naturalHeight > 0"))
+                big = "document.querySelector('dialog.player video.clip-video')"
+                await p.js(f"(() => {{ const v = {big}; v.pause(); v.currentTime = 5; }})()")
+                await asyncio.sleep(1.5)
+                at = await p.js(live_time(".bg-preview"))
+                check(f"Clips: pré-visualização no mesmo instante do vídeo grande, em pausa ({at:.2f} s)",
+                      await p.js(live_drawn(".bg-preview")) and abs(at - 5) < 0.05)
+                await p.js(f"(() => {{ const v = {big}; v.muted = true; return v.play(); }})()")  # muted: no click in headless
+                await asyncio.sleep(1.5)
+                gap = await p.js(f"Math.abs({big}.currentTime - document.querySelector('.bg-preview video').currentTime)")
+                check(f"Clips: pré-visualização toca com o vídeo grande (diferença {gap:.2f} s)",
+                      await p.js(live_time(".bg-preview")) > 5.5 and gap < 0.3)
+                await p.js(f"{big}.pause()")
                 await p.shot("9d-clip-fundo.png")
                 await p.js("[...document.querySelectorAll('.studio-more summary')].find(s => s.innerText.includes('Fundo')).click()")
+                # Facecam: opening it only looks (a detection result may be kept as a cache in the clip).
+                await p.js("[...document.querySelectorAll('.studio-more summary')].find(s => s.innerText.startsWith('Facecam')).click()")
+                for _ in range(20):
+                    if await p.js("document.querySelector('.cam-frame')?.naturalHeight > 0"):
+                        break
+                    await asyncio.sleep(0.5)
+                check("Clips: facecam com a imagem original e o retângulo (ou opção de o desenhar)",
+                      await p.js("document.querySelector('.cam-frame')?.naturalHeight > 0 && (!!document.querySelector('.cam-box') || [...document.querySelectorAll('.cam-actions button')].some(b => b.innerText.includes('Desenhar')))"))
+                await p.js("document.querySelector('.cam-actions').scrollIntoView({block: 'end'})")
+                await asyncio.sleep(0.3)
+                check("Clips: painel da facecam não passa por cima dos botões de baixo",
+                      await p.js("document.querySelector('.cam-actions').getBoundingClientRect().bottom <= document.querySelector('.timeline, .studio-foot').getBoundingClientRect().top + 1"))
+                await p.shot("9e-clip-facecam.png")
+                box = await p.js("(() => { const r = document.querySelector('.cam-box')?.getBoundingClientRect(); return r ? [r.left, r.top, r.width, r.height] : null; })()")
+                if box:  # drag it with the mouse: only the draft changes, nothing is saved
+                    x, y = box[0] + box[2] / 2, box[1] + box[3] / 2
+                    for kind, px, py in (("mousePressed", x, y), ("mouseMoved", x - 40, y + 30), ("mouseMoved", x - 80, y + 60),
+                                         ("mouseReleased", x - 80, y + 60)):
+                        await p.send("Input.dispatchMouseEvent", type=kind, x=px, y=py, button="left", buttons=1, clickCount=1)
+                    await asyncio.sleep(0.3)
+                    moved = await p.js("document.querySelector('.cam-box').getBoundingClientRect().left")
+                    check("Clips: arrastar o retângulo da facecam muda o corte (sem guardar)",
+                          moved < box[0] - 30 and await p.js("[...document.querySelectorAll('.cam-actions button')].find(b => b.innerText.includes('Guardar este corte')).disabled === false"))
+                await p.js("[...document.querySelectorAll('.studio-more summary')].find(s => s.innerText.startsWith('Facecam')).click()")
                 # The save button, with every request blocked in the page: nothing reaches the real clip.
                 edit = await p.js("""(() => {
                   const rows = () => document.querySelectorAll('.cue-list .cue').length;
@@ -360,6 +434,8 @@ async def main():
             if await p.js("document.querySelectorAll('main .pill.live').length") > 0:
                 check("Streamers: espectadores junto ao 'Em direto' ('… a ver')",
                       await p.js("!!document.querySelector('main .viewers')?.innerText.includes('a ver')"))
+            check("Streamers: interruptor geral das gravações (só olha)",
+                  await p.js("!!document.querySelector('.pause-bar input[role=switch]')"))
             await p.shot("7-streamers.png")
 
             await p.goto(BASE + "/temas")
@@ -434,4 +510,5 @@ async def main():
     print(f"\n{sum(ok for _, ok in results)}/{len(results)} verificações OK; capturas em {OUT}")
 
 
-asyncio.run(main())
+if __name__ == "__main__":
+    asyncio.run(main())

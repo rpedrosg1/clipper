@@ -185,10 +185,17 @@ export class Overview implements OnInit {
       case 'recording.stopped':
         return d['reason'] === 'stream_ended' ? 'Gravação terminada (fim do direto)'
           : d['reason'] === 'recording_disabled' ? 'Gravação parada (gravação desligada ou permissão retirada)'
+          : d['reason'] === 'paused' ? 'Gravação parada (gravações em pausa)'
           : 'Gravação parada';
+      case 'recording.paused': return 'Gravações postas em pausa';
+      case 'recording.resumed': return 'Gravações retomadas';
       case 'recording.failed': return `A gravação falhou${d['error'] ? ': ' + d['error'] : ''}`;
       case 'moment.rated':
         return d['rating'] === 'good' ? 'Momento avaliado como bom' : d['rating'] === 'bad' ? 'Momento avaliado como mau' : 'Avaliação de momento removida';
+      case 'clip.requested': return `Clip ${d['again'] ? 'gerado de novo' : 'pedido'}${d['streamer'] ? ' (' + d['streamer'] + ')' : ''}`;
+      case 'clip.reviewed':
+        return d['status'] === 'APPROVED' ? 'Clip aprovado' : d['status'] === 'REJECTED' ? 'Clip rejeitado' : 'Clip de volta a rever';
+      case 'clip.deleted': return 'Clip apagado';
       case 'integration.twitch_chat.connect_started': return 'Ligação do chat da Twitch iniciada';
       case 'integration.twitch_chat.connected': return `Chat da Twitch ligado${d['login'] ? ' (' + d['login'] + ')' : ''}`;
       case 'integration.twitch_chat.disconnected': return 'Chat da Twitch desligado';

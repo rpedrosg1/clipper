@@ -3,7 +3,9 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { Api } from '../api';
 import { Events } from '../events';
-import { Clip, ClipCue, ClipStatus, Streamer, WordColor, WordStyle } from '../models';
+import { CLIP_TEMPLATES, templateLabel, visibleWidth } from '../clip-formats';
+import { LayoutPreview } from '../layout-preview';
+import { Clip, ClipCue, ClipStatus, ClipTemplate, FacecamBox, FacecamView, Streamer, WordColor, WordStyle } from '../models';
 import { CLIP_STATUS_LABEL, PLATFORM_LABEL, errorMessage, formatBytes, formatDateTime, formatRelative } from '../util';
 
 const NEW_CUE_SECONDS = 2;
@@ -26,7 +28,7 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
 
 @Component({
   selector: 'app-clips',
-  imports: [RouterLink],
+  imports: [RouterLink, LayoutPreview],
   template: `
     <h1>Clips</h1>
     <p class="sub">
@@ -114,7 +116,7 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
                 @if (c.error) {
                   <div class="muted">{{ c.error }}</div>
                 }
-                <div class="muted" [attr.title]="c.subtitle_error">{{ subtitleLabel(c) }}</div>
+                <div class="muted" [attr.title]="c.subtitle_error">{{ formatName(c.template) }}, {{ subtitleLabel(c).toLowerCase() }}</div>
               </td>
               <td style="white-space:nowrap">
                 @if (c.has_video) {
@@ -184,6 +186,20 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
           </div>
 
           <section class="studio-edit" aria-label="Textos do clip">
+            <div class="format-row">
+              <div class="format-tabs" role="radiogroup" aria-label="Formato do clip">
+                @for (t of templates; track t.id) {
+                  <button type="button" role="radio" [attr.aria-checked]="template() === t.id" [class.on]="template() === t.id"
+                          [attr.title]="t.hint" (click)="setTemplate(t.id, c, video)">{{ t.label }}</button>
+                }
+              </div>
+              <label class="format-switch">
+                <input class="switch" type="checkbox" role="switch" [checked]="subtitlesOn()"
+                       (change)="subtitlesOn.set($any($event.target).checked); saved.set(false)" />
+                Legendas no vídeo
+              </label>
+            </div>
+
             <label class="field studio-title">
               <span>Título no topo do vídeo <small>{{ title().length }}/100</small></span>
               <input type="text" maxlength="100" placeholder="Escreve um título curto e com piada" [value]="title()"
@@ -272,30 +288,89 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
             </div>
 
             <details class="studio-more" (toggle)="toggleBackground($event, c, video)">
-              <summary>Fundo desfocado</summary>
+              <summary>{{ template() === 'classic' ? 'Fundo desfocado' : 'Tamanho e parte da imagem' }}</summary>
               <div class="bg-tune">
-                @if (previewUrl(); as url) {
-                  @if (previewFailed()) {
-                    <p class="muted bg-preview-empty">Sem pré-visualização: o vídeo original do momento já não existe.</p>
-                  } @else {
-                    <img class="bg-preview" [src]="url" alt="Pré-visualização do clip com este fundo" (error)="previewFailed.set(true)" />
-                  }
+                @if (previewAt(); as at) {
+                  <app-layout-preview class="bg-preview" [src]="'/api/moments/' + c.event_id + '/footage'" [template]="template()"
+                                      [cropX]="cropX()" [fill]="fill()" [blur]="blur()" [dim]="dim()" [start]="at.t" [follow]="video"
+                                      label="Pré-visualização do clip com estas escolhas" />
                 }
                 <div class="bg-controls">
+                  @if (template() === 'fullscreen') {
+                    <label class="field">
+                      <span>Tamanho da imagem <small>mostra {{ shown(fill()) }}% da largura</small></span>
+                      <input type="range" min="0" max="1" step="0.05" [value]="fill()"
+                             (input)="fill.set(+$any($event.target).value); saved.set(false)" />
+                    </label>
+                    <label class="field">
+                      <span>Da esquerda para a direita</span>
+                      <input type="range" min="0" max="1" step="0.01" [value]="cropX()"
+                             (input)="cropX.set(+$any($event.target).value); saved.set(false)" />
+                    </label>
+                  }
+                  @if (template() === 'classic' || fill() < 1) {
                   <label class="field">
                     <span>Desfoque <small>{{ blur() }}</small></span>
                     <input type="range" min="4" max="40" step="1" [value]="blur()"
-                           (input)="blur.set(+$any($event.target).value); saved.set(false)" (change)="refreshPreview(c, video)" />
+                           (input)="blur.set(+$any($event.target).value); saved.set(false)" />
                   </label>
                   <label class="field">
                     <span>Escurecer <small>{{ dim() }}%</small></span>
                     <input type="range" min="0" max="70" step="1" [value]="dim()"
-                           (input)="dim.set(+$any($event.target).value); saved.set(false)" (change)="refreshPreview(c, video)" />
+                           (input)="dim.set(+$any($event.target).value); saved.set(false)" />
                   </label>
-                  <button class="link-btn" type="button" (click)="resetBackground(c, video)">Repor valores iniciais</button>
-                  <p class="muted">A imagem mostra o momento atual do vídeo. O clip muda quando o gerares de novo.</p>
+                  <button class="link-btn" type="button" (click)="resetBackground()">Repor valores iniciais</button>
+                  }
+                  <p class="muted">A pré-visualização segue o vídeo grande (pausa, avança e recua com ele), sem título nem legendas. O clip muda quando o gerares de novo.</p>
                 </div>
               </div>
+            </details>
+
+            <details class="studio-more" (toggle)="toggleFacecam($event, c, video)">
+              <summary>Facecam <small>{{ camSummary() }}</small></summary>
+              @if (cam(); as view) {
+                <div class="cam-tools">
+                  <div class="cam-stage" #stage>
+                    <img class="cam-frame" [src]="frameUrl()" alt="Imagem do vídeo original" draggable="false"
+                         (error)="frameFailed.set(true)" />
+                    @if (camBox(); as b) {
+                      <div class="cam-box" [style.left.%]="b.x * 100" [style.top.%]="b.y * 100" [style.width.%]="b.w * 100"
+                           [style.height.%]="b.h * 100" (pointerdown)="startDrag($event, 'move', stage)"
+                           aria-label="Retângulo da facecam: arrasta para mover">
+                        @for (corner of corners; track corner) {
+                          <span class="cam-handle" [class]="'cam-handle ' + corner" (pointerdown)="startDrag($event, corner, stage)"></span>
+                        }
+                      </div>
+                    }
+                  </div>
+                  @if (frameFailed()) {
+                    <p class="cue-problem">O vídeo original deste momento já não existe.</p>
+                  }
+                  <p class="muted cam-note">{{ camExplain(view) }}</p>
+                  @if (camBox(); as b) {
+                    <div class="cam-result-row">
+                      <span class="muted">Corte:</span>
+                      <div class="cam-result" [style.background-image]="'url(' + frameUrl() + ')'"
+                           [style.aspect-ratio]="(b.w * 16) / (b.h * 9)" [style.background-size]="cropSize(b)"
+                           [style.background-position]="cropPosition(b)" role="img" aria-label="Como fica o corte"></div>
+                    </div>
+                  }
+                  <div class="cam-actions">
+                    @if (camBox()) {
+                      <button class="btn small primary" type="button" [disabled]="!camChanged()" (click)="saveCam(c)">Guardar este corte</button>
+                      <button class="btn small" type="button" (click)="saveCamAsDefault(c)">Usar sempre para {{ c.username }}</button>
+                      <button class="btn small" type="button" (click)="noCam(c)">Não tem facecam</button>
+                    } @else {
+                      <button class="btn small" type="button" (click)="drawCam()">Desenhar o retângulo</button>
+                    }
+                    <button class="link-btn" type="button" (click)="detectCam(c)">Detetar de novo</button>
+                    <button class="link-btn" type="button" (click)="newFrame(c, video)">Usar a imagem atual do vídeo</button>
+                  </div>
+                  <p class="muted cam-note">Os formatos com facecam (Gameplay Focus e Split Screen) vão usar este corte.</p>
+                </div>
+              } @else {
+                <p class="muted">A procurar a facecam…</p>
+              }
             </details>
 
             <details class="studio-more">
@@ -376,10 +451,26 @@ export class ClipsPage implements OnInit {
   protected chosenWord = signal<number | null>(null);
   protected readonly wordColors = WORD_COLORS;
   protected readonly quickEmoji = QUICK_EMOJI;
+  protected readonly templates = CLIP_TEMPLATES;
+  protected readonly corners = ['nw', 'ne', 'sw', 'se'] as const;
+  protected cam = signal<FacecamView | null>(null);
+  protected camBox = signal<FacecamBox | null>(null);
+  protected frameUrl = signal('');
+  protected frameFailed = signal(false);
+  protected camChanged = computed(() => {
+    const view = this.cam();
+    return !!view && JSON.stringify(this.camBox()) !== JSON.stringify(view.box);
+  });
+  protected formatName = templateLabel;
+  protected template = signal<ClipTemplate>('classic');
+  protected subtitlesOn = signal(true);
+  protected cropX = signal(0.5);
+  protected fill = signal(1);
+  protected shown = visibleWidth;
   protected blur = signal(DEFAULT_BLUR);
   protected dim = signal(DEFAULT_DIM);
-  protected previewUrl = signal<string | null>(null);
-  protected previewFailed = signal(false);
+  /** Open preview, starting at this second of the original video (an object, so reopening restarts it). */
+  protected previewAt = signal<{ t: number } | null>(null);
   protected readonly edges: { field: CueEdge; label: string }[] = [
     { field: 'start', label: 'Começa' },
     { field: 'end', label: 'Acaba' },
@@ -398,6 +489,10 @@ export class ClipsPage implements OnInit {
       this.title() !== (c.title ?? '') ||
       this.caption() !== (c.caption ?? '') ||
       this.hashtags() !== (c.hashtags ?? '') ||
+      this.template() !== c.template ||
+      this.subtitlesOn() !== c.subtitles_enabled ||
+      this.cropX() !== c.crop_x ||
+      this.fill() !== c.fill ||
       this.blur() !== c.background_blur ||
       this.dim() !== c.background_dim ||
       plain(this.cues()) !== plain(c.subtitles ?? [])
@@ -488,6 +583,10 @@ export class ClipsPage implements OnInit {
         title: this.title(),
         caption: this.caption(),
         hashtags: this.hashtags(),
+        template: this.template(),
+        subtitles_enabled: this.subtitlesOn(),
+        crop_x: this.cropX(),
+        fill: this.fill(),
         background_blur: this.blur(),
         background_dim: this.dim(),
         ...(c.subtitles || this.cues().length
@@ -617,22 +716,126 @@ export class ClipsPage implements OnInit {
 
   protected cuesOk = (c: Clip) => this.cues().every((cue) => !cue.text.trim() || !this.cueProblem(c, cue));
 
+  // ------------------------------------------------------------ facecam (M2)
+  async toggleFacecam(event: Event, c: Clip, video: HTMLVideoElement): Promise<void> {
+    if (!(event.target as HTMLDetailsElement).open) return;
+    this.newFrame(c, video);
+    await this.camCall(() => this.api.clipFacecam(c.id));
+  }
+
+  private async camCall(call: () => Promise<FacecamView>): Promise<void> {
+    try {
+      const view = await call();
+      this.cam.set(view);
+      this.camBox.set(view.box);
+      this.error.set(null);
+    } catch (e) {
+      this.error.set(errorMessage(e));
+    }
+  }
+
+  newFrame(c: Clip, video: HTMLVideoElement): void {
+    this.frameFailed.set(false);
+    this.frameUrl.set(`/api/clips/${c.id}/source-frame?at=${Math.max(0, video.currentTime).toFixed(2)}`);
+  }
+
+  saveCam = (c: Clip) => this.camCall(() => this.api.setClipFacecam(c.id, this.camBox()));
+  noCam = (c: Clip) => this.camCall(() => this.api.setClipFacecam(c.id, null));
+  detectCam = (c: Clip) => this.camCall(() => this.api.detectClipFacecam(c.id));
+
+  async saveCamAsDefault(c: Clip): Promise<void> {
+    const box = this.camBox();
+    if (!box) return;
+    try {
+      await this.api.setStreamerFacecam(c.streamer_id, box);
+      await this.camCall(() => this.api.setClipFacecam(c.id, box));
+      this.saved.set(true);
+    } catch (e) {
+      this.error.set(errorMessage(e));
+    }
+  }
+
+  drawCam(): void {
+    this.camBox.set({ x: 0.03, y: 0.05, w: 0.25, h: 0.3 });
+  }
+
+  /** Moves or resizes the box with the mouse or a finger; it always stays inside the picture. */
+  startDrag(event: PointerEvent, mode: 'move' | 'nw' | 'ne' | 'sw' | 'se', stage: HTMLElement): void {
+    const start = this.camBox();
+    if (!start) return;
+    event.preventDefault();
+    event.stopPropagation();
+    const rect = stage.getBoundingClientRect();
+    const from = { x: event.clientX, y: event.clientY };
+    const MIN = 0.03;
+    const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
+    const move = (e: PointerEvent) => {
+      const dx = (e.clientX - from.x) / rect.width;
+      const dy = (e.clientY - from.y) / rect.height;
+      let { x, y, w, h } = start;
+      if (mode === 'move') {
+        x = clamp(x + dx, 0, 1 - w);
+        y = clamp(y + dy, 0, 1 - h);
+      } else {
+        let left = x, top = y, right = x + w, bottom = y + h;
+        if (mode.includes('w')) left = clamp(left + dx, 0, right - MIN);
+        if (mode.includes('e')) right = clamp(right + dx, left + MIN, 1);
+        if (mode.includes('n')) top = clamp(top + dy, 0, bottom - MIN);
+        if (mode.includes('s')) bottom = clamp(bottom + dy, top + MIN, 1);
+        x = left; y = top; w = right - left; h = bottom - top;
+      }
+      const r = (v: number) => Math.round(v * 10000) / 10000;
+      this.camBox.set({ x: r(x), y: r(y), w: r(w), h: r(h) });
+    };
+    const stop = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', stop);
+      window.removeEventListener('pointercancel', stop);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', stop);
+    window.addEventListener('pointercancel', stop);
+  }
+
+  protected cropSize = (b: FacecamBox) => `${100 / b.w}% ${100 / b.h}%`;
+  protected cropPosition = (b: FacecamBox) =>
+    `${b.w < 1 ? (b.x / (1 - b.w)) * 100 : 0}% ${b.h < 1 ? (b.y / (1 - b.h)) * 100 : 0}%`;
+
+  protected camSummary(): string {
+    const view = this.cam();
+    if (!view) return '';
+    return { clip: 'ajustada à mão', none: 'sem facecam', streamer: 'predefinição do streamer', auto: view.box ? 'detetada' : 'não encontrada', unavailable: 'deteção indisponível' }[view.source];
+  }
+
+  protected camExplain(view: FacecamView): string {
+    if (this.camChanged()) return 'Alterações por guardar.';
+    switch (view.source) {
+      case 'clip': return 'Corte ajustado à mão para este clip.';
+      case 'none': return 'Marcado como sem facecam.';
+      case 'streamer': return 'Predefinição deste streamer. Podes ajustar só para este clip.';
+      case 'unavailable': return 'A deteção automática não está disponível. Podes desenhar o retângulo.';
+    }
+    const d = view.detection;
+    if (d?.kind === 'camera_fills') return 'A câmara ocupa a imagem toda: não há uma facecam separada.';
+    if (!view.box) return 'Não encontrei uma facecam fixa. Podes desenhar o retângulo.';
+    return `Encontrada em ${d?.found} de ${d?.total} imagens. Confirma se o retângulo apanha a câmara toda.`;
+  }
+
+  setTemplate(template: ClipTemplate, c: Clip, video: HTMLVideoElement): void {
+    this.template.set(template);
+    this.saved.set(false);
+  }
+
   toggleBackground(event: Event, c: Clip, video: HTMLVideoElement): void {
-    if ((event.target as HTMLDetailsElement).open) this.refreshPreview(c, video);
-    else this.previewUrl.set(null);
+    if ((event.target as HTMLDetailsElement).open) {
+      this.previewAt.set({ t: Math.min(video.currentTime, Math.max(0, (c.duration_seconds ?? 1) - 0.5)) });
+    } else this.previewAt.set(null);
   }
 
-  refreshPreview(c: Clip, video: HTMLVideoElement): void {
-    const at = Math.min(video.currentTime, Math.max(0, (c.duration_seconds ?? 1) - 0.5)).toFixed(2);
-    this.previewFailed.set(false);
-    this.previewUrl.set(`/api/clips/${c.id}/background-preview?blur=${this.blur()}&dim=${this.dim()}&at=${at}`);
-  }
-
-  resetBackground(c: Clip, video: HTMLVideoElement): void {
+  resetBackground(): void {
     this.blur.set(DEFAULT_BLUR);
     this.dim.set(DEFAULT_DIM);
     this.saved.set(false);
-    this.refreshPreview(c, video);
   }
 
   selectCue(cue: DraftCue, video: HTMLVideoElement, reveal = false): void {
@@ -697,9 +900,15 @@ export class ClipsPage implements OnInit {
     this.title.set(c.title ?? '');
     this.caption.set(c.caption ?? '');
     this.hashtags.set(c.hashtags ?? '');
+    this.template.set(c.template);
+    this.subtitlesOn.set(c.subtitles_enabled);
+    this.cropX.set(c.crop_x);
+    this.fill.set(c.fill);
     this.blur.set(c.background_blur);
     this.dim.set(c.background_dim);
-    this.previewUrl.set(null);
+    this.previewAt.set(null);
+    this.cam.set(null);
+    this.camBox.set(null);
     this.setCues(c.subtitles ?? []);
     this.videoTime.set(0);
     this.saved.set(false);
@@ -728,6 +937,7 @@ export class ClipsPage implements OnInit {
       v.removeAttribute('src');
       v.load();
     }
+    this.previewAt.set(null);
     this.playing.set(null);
   }
 
@@ -747,6 +957,7 @@ export class ClipsPage implements OnInit {
   // ------------------------------------------------------------ view helpers
   protected subtitleLabel(c: Clip): string {
     if (c.status === 'DETECTED' || c.status === 'PROCESSING') return '';
+    if (!c.subtitles_enabled) return 'Legendas desligadas';
     if (c.subtitle_error) return 'Sem legendas: a transcrição falhou';
     if (c.transcript) return 'Com legendas';
     return c.subtitle_language ? 'Sem legendas: não se percebeu fala' : 'Sem legendas';

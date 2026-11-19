@@ -297,3 +297,60 @@ def test_youtube_recording_uses_the_broadcast_id_from_the_monitor(env):
         s.commit()
     run(env.make(adapters={"youtube": REC}).tick(T0))
     assert "https://www.youtube.com/watch?v=vid42" in env.handles[0].source
+
+
+# ------------------------------------------------- M11: pause every recording, then resume what was there
+def set_paused(sf, paused):
+    from app.recording.pause import save_pause
+
+    with sf() as s:
+        save_pause(s, paused, T0)
+        s.commit()
+
+
+def test_pausing_stops_every_recording_without_calling_it_a_failure(env):
+    sid, lv = add_streamer(env.sf)
+    m = env.make()
+
+    async def scenario():
+        await m.tick(T0)
+        set_paused(env.sf, True)
+        await m.tick(T0 + timedelta(seconds=5))
+        await m.tick(T0 + timedelta(seconds=600))  # long after: still nothing, and no failure
+
+    run(scenario())
+    rec = recording_row(env.sf, lv)
+    assert env.handles[0].stopped and len(env.handles) == 1
+    assert (rec.status, rec.stop_reason) == ("STOPPED", "paused")
+    assert [kind for kind, _ in env.notifier.sent] == ["started"]
+    with env.sf() as s:
+        st = s.get(Streamer, sid)
+        assert st.recording_enabled and st.permission_status == "GRANTED"  # the choices are untouched
+
+
+def test_resuming_records_again_what_was_recorded_before(env):
+    _, live = add_streamer(env.sf)
+    _, other = add_streamer(env.sf, username="bob", recording=False)
+    m = env.make()
+
+    async def scenario():
+        await m.tick(T0)
+        set_paused(env.sf, True)
+        await m.tick(T0 + timedelta(seconds=5))
+        set_paused(env.sf, False)
+        await m.tick(T0 + timedelta(seconds=10))
+
+    run(scenario())
+    rec = recording_row(env.sf, live)
+    assert len(env.handles) == 2 and not env.handles[1].stopped  # the same stream, recording again
+    assert (rec.status, rec.stop_reason, rec.ended_at) == ("RECORDING", None, None)
+    assert [kind for kind, _ in env.notifier.sent] == ["started"]  # resuming is not a new recording
+    with env.sf() as s:
+        assert s.scalars(select(Recording).where(Recording.livestream_id == other)).first() is None
+
+
+def test_nothing_starts_while_paused(env):
+    set_paused(env.sf, True)
+    add_streamer(env.sf)
+    run(env.make().tick(T0))
+    assert env.handles == []

@@ -1,7 +1,7 @@
 # Clipper: contexto para o Claude
 
 Especificação original completa: `docs/ESPECIFICACAO.md` (ler antes de decisões de arquitetura).
-Planeamento em curso: `docs/FASE4_DETECAO.md` (Fase 4) e `docs/FACELESS.md` (funcionalidade paralela de vídeos faceless).
+**Plano atual: `docs/MELHORIAS.md` (ler primeiro; um item de cada vez).** Outros: `docs/FASE4_DETECAO.md` (Fase 4) e `docs/FACELESS.md` (funcionalidade paralela de vídeos faceless).
 
 Plataforma pessoal (1 utilizador) para monitorizar ~20 streamers (Twitch, YouTube, Kick), gravar com rolling buffer, detetar momentos, gerar clips 9:16 e publicar (YouTube Shorts, TikTok) **só após aprovação manual**.
 O utilizador escreve em português (PT-PT): responder em português.

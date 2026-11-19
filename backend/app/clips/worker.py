@@ -75,7 +75,10 @@ class ClipWorker:
                           background_blur=clip.background_blur, background_dim=clip.background_dim,
                           streamer=s.get(Streamer, clip.streamer_id).username,
                           category=event.category_name if event else None,
-                          peak_seconds=(event.event_at - clip.start_at).total_seconds() if event else 0)
+                          peak_seconds=(event.event_at - clip.start_at).total_seconds() if event else 0,
+                          template=clip.template, show_subtitles=clip.subtitles_enabled,
+                          crop_x=(clip.template_options or {}).get("crop_x", 0.5),
+                          fill=(clip.template_options or {}).get("fill", 1.0))
             s.commit()
             return clip.id, source, job
 

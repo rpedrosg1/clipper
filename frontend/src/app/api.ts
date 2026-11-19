@@ -1,6 +1,7 @@
 import { Injectable, inject } from '@angular/core';
 import { HttpClient } from '@angular/common/http';
 import { firstValueFrom } from 'rxjs';
+import { ClipFormat } from './clip-formats';
 import {
   AuditEntry,
   Health,
@@ -15,6 +16,8 @@ import {
   DetectionSettings,
   Clip,
   ClipCue,
+  FacecamBox,
+  FacecamView,
   Moment,
   MomentCategory,
   MomentsSummary,
@@ -72,7 +75,8 @@ export class Api {
   momentCategories = () => firstValueFrom(this.http.get<MomentCategory[]>('/api/moments/categories'));
   momentsSummary = () => firstValueFrom(this.http.get<MomentsSummary>('/api/moments/summary'));
 
-  requestClip = (momentId: string) => firstValueFrom(this.http.post<Clip>(`/api/moments/${momentId}/clip`, {}));
+  requestClip = (momentId: string, format?: ClipFormat) =>
+    firstValueFrom(this.http.post<Clip>(`/api/moments/${momentId}/clip`, format ?? null));
   clips = (opts: { streamerId?: string; platform?: string; status?: string; dateFrom?: string; dateTo?: string; sort?: 'recent' | 'engagement' } = {}) => {
     const q = new URLSearchParams({ limit: '200', sort: opts.sort ?? 'recent' });
     if (opts.streamerId) q.set('streamer_id', opts.streamerId);
@@ -84,8 +88,15 @@ export class Api {
   };
   reviewClip = (id: string, status: 'READY_FOR_REVIEW' | 'APPROVED' | 'REJECTED') =>
     firstValueFrom(this.http.patch<Clip>(`/api/clips/${id}`, { status }));
-  saveClipTexts = (id: string, texts: { title: string; caption: string; hashtags: string; background_blur: number; background_dim: number; subtitles?: ClipCue[] }) =>
+  saveClipTexts = (id: string, texts: { title: string; caption: string; hashtags: string; background_blur: number; background_dim: number; subtitles?: ClipCue[] } & ClipFormat) =>
     firstValueFrom(this.http.patch<Clip>(`/api/clips/${id}`, texts));
+  clipFacecam = (id: string) => firstValueFrom(this.http.get<FacecamView>(`/api/clips/${id}/facecam`));
+  detectClipFacecam = (id: string) => firstValueFrom(this.http.post<FacecamView>(`/api/clips/${id}/facecam/detect`, {}));
+  setClipFacecam = (id: string, box: FacecamBox | null) =>
+    firstValueFrom(this.http.put<FacecamView>(`/api/clips/${id}/facecam`, { box }));
+  resetClipFacecam = (id: string) => firstValueFrom(this.http.delete<FacecamView>(`/api/clips/${id}/facecam`));
+  setStreamerFacecam = (id: string, box: FacecamBox | null) =>
+    firstValueFrom(this.http.put<{ facecam_box: FacecamBox | null }>(`/api/streamers/${id}/facecam`, { box }));
   renderClip = (id: string, retranscribe = false) =>
     firstValueFrom(this.http.post<Clip>(`/api/clips/${id}/render`, { retranscribe }));
   deleteClip = (id: string) => firstValueFrom(this.http.delete<void>(`/api/clips/${id}`));
@@ -117,6 +128,9 @@ export class Api {
 
   integrations = () => firstValueFrom(this.http.get<Integrations>('/api/system/integrations'));
   discordTest = () => firstValueFrom(this.http.post<{ ok: boolean; channels: Record<string, boolean> }>('/api/system/discord/test', {}));
+  recordingPause = () => firstValueFrom(this.http.get<{ paused: boolean; since: string | null }>('/api/recording/pause'));
+  setRecordingPause = (paused: boolean) =>
+    firstValueFrom(this.http.put<{ paused: boolean; since: string | null }>('/api/recording/pause', { paused }));
   health = () => firstValueFrom(this.http.get<Health>('/api/system/health'));
 
   simulateLive = (id: string, live: boolean, title?: string) =>

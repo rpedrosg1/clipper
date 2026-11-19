@@ -9,6 +9,7 @@ from app.platforms.registry import build_adapters
 from app.platforms.twitch_user import TwitchUserAuth
 from app.routers import auth, clips, integrations, moments, settings as settings_router, streamers, system, topics
 from app.security import Authenticator, FailureLimiter, csrf_guard
+from app.clips.facecam import FacecamService
 from app.services.api_errors import ApiErrorMiddleware, ApiErrors
 from app.services.events import make_bus
 from app.services.notifier import DiscordNotifier
@@ -24,6 +25,7 @@ def create_app(settings: Settings | None = None, *, session_factory=None, bus=No
     app = FastAPI(title="Clipper", docs_url=None, redoc_url=None, dependencies=[Depends(csrf_guard)])
     app.state.settings = settings
     app.state.api_errors = ApiErrors()
+    app.state.facecam = FacecamService(settings.facecam_model_path)
     app.add_middleware(ApiErrorMiddleware, errors=app.state.api_errors)
     app.state.session_factory = session_factory
     app.state.bus = bus or make_bus(settings.redis_url)

@@ -282,3 +282,26 @@ def test_detector_stops_waiting_for_chat_after_the_limit(env):
         write_segment(env.buf, T0 + timedelta(seconds=SEG * i))
     run(env.make(startup_lookback_seconds=600, chat=store, chat_wait_seconds=30).tick(T0 + timedelta(seconds=45)))
     assert env.measured  # the video is analysed anyway, with the signals it has
+
+
+def test_footage_already_analysed_is_not_analysed_again_after_a_pause(env):
+    for i in range(6):
+        write_segment(env.buf, T0 + timedelta(seconds=SEG * i))
+    w = env.make(startup_lookback_seconds=600)
+
+    def set_status(status):
+        with env.sf() as s:
+            s.scalars(select(Recording)).one().status = status
+            s.commit()
+
+    async def scenario():
+        await w.tick(T0 + timedelta(seconds=60))
+        set_status("STOPPED")  # paused
+        await w.tick(T0 + timedelta(seconds=70))
+        set_status("RECORDING")  # resumed: the buffer still has the old segments
+        write_segment(env.buf, T0 + timedelta(seconds=SEG * 6))
+        write_segment(env.buf, T0 + timedelta(seconds=SEG * 7))
+        await w.tick(T0 + timedelta(seconds=80))
+
+    run(scenario())
+    assert len(env.measured) == len(set(env.measured))

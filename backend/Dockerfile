@@ -1,3 +1,4 @@
+# syntax=docker/dockerfile:1.7
 FROM python:3.13-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 PYTHONUNBUFFERED=1 HF_HOME=/data/media/models/hf HF_HUB_DISABLE_TELEMETRY=1 ORT_DISABLE_TELEMETRY=1
@@ -10,6 +11,12 @@ RUN apt-get update \
 
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+
+# Face detection model for the facecam (YuNet 2023mar, MIT licence, OpenCV Zoo); checked by its hash.
+ADD --chmod=644 --checksum=sha256:8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4 \
+    https://github.com/opencv/opencv_zoo/raw/main/models/face_detection_yunet/face_detection_yunet_2023mar.onnx \
+    /srv/models/face_detection_yunet_2023mar.onnx
+RUN chmod 755 /srv/models
 
 COPY alembic.ini .
 COPY alembic ./alembic

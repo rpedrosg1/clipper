@@ -11,7 +11,7 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
-from app.clips.render import RenderConfig, RenderError, background_preview
+from app.clips.render import RenderConfig, RenderError, background_preview, source_frame
 from app.clips.storage import remove_clip, stored_file
 from app.clips.subtitles import repair_cue_times
 from app.deps import audit, get_session
@@ -22,6 +22,8 @@ router = APIRouter(prefix="/api", tags=["clips"], dependencies=[CurrentUser])
 
 BLUR = {"ge": 4, "le": 40}
 DIM = {"ge": 0, "le": 70}
+CROP = {"ge": 0, "le": 1}
+Template = Literal["classic", "fullscreen"]
 REVIEWABLE = {ClipStatus.READY_FOR_REVIEW.value, ClipStatus.APPROVED.value, ClipStatus.REJECTED.value}
 
 
@@ -50,6 +52,32 @@ class CueOut(BaseModel):  # what is stored must always be readable: validation i
     end: float
     text: str
     styles: list[WordStyle] = []
+
+
+class ClipRequest(BaseModel):
+    template: Template = "classic"
+    subtitles_enabled: bool = True
+    crop_x: float = Field(default=0.5, **CROP)
+    fill: float = Field(default=1.0, **CROP)
+
+
+class BoxBody(BaseModel):
+    """A part of the original picture, relative to its size."""
+
+    x: float = Field(ge=0, le=1)
+    y: float = Field(ge=0, le=1)
+    w: float = Field(ge=0.03, le=1)
+    h: float = Field(ge=0.03, le=1)
+
+    @model_validator(mode="after")
+    def _inside(self):
+        if self.x + self.w > 1.0001 or self.y + self.h > 1.0001:
+            raise ValueError("O retângulo tem de ficar dentro da imagem")
+        return self
+
+
+class FacecamIn(BaseModel):
+    box: BoxBody | None  # None: this clip has no facecam
 
 
 class RenderIn(BaseModel):
@@ -84,6 +112,10 @@ class ClipOut(BaseModel):
     hashtags: str | None
     background_blur: int
     background_dim: int
+    template: str
+    subtitles_enabled: bool
+    crop_x: float
+    fill: float
     created_at: datetime
     rendered_at: datetime | None
     reviewed_at: datetime | None
@@ -97,6 +129,10 @@ class ClipUpdate(BaseModel):
     subtitles: list[CueBody] | None = Field(default=None, max_length=500)
     background_blur: int | None = Field(default=None, **BLUR)
     background_dim: int | None = Field(default=None, **DIM)
+    template: Template | None = None
+    subtitles_enabled: bool | None = None
+    crop_x: float | None = Field(default=None, **CROP)
+    fill: float | None = Field(default=None, **CROP)
 
 
 def _clean_cues(cues: list[CueBody], duration: float | None) -> list[dict]:
@@ -127,7 +163,9 @@ def _out(c: Clip, st: Streamer, e: DetectedEvent) -> ClipOut:
         transcript=" ".join(cue["text"] for cue in c.subtitle_cues) if c.subtitle_cues else None,
         subtitles=repair_cue_times(c.subtitle_cues) if c.subtitle_cues is not None else None,
         title=c.title, caption=c.caption, hashtags=c.hashtags, background_blur=c.background_blur,
-        background_dim=c.background_dim, created_at=c.created_at,
+        background_dim=c.background_dim, template=c.template, subtitles_enabled=c.subtitles_enabled,
+        crop_x=(c.template_options or {}).get("crop_x", 0.5),
+        fill=(c.template_options or {}).get("fill", 1.0), created_at=c.created_at,
         rendered_at=c.rendered_at, reviewed_at=c.reviewed_at,
     )
 
@@ -146,7 +184,7 @@ def _query():
 
 
 @router.post("/moments/{moment_id}/clip", response_model=ClipOut, status_code=201)
-def request_clip(moment_id: uuid.UUID, request: Request, response: Response,
+def request_clip(moment_id: uuid.UUID, request: Request, response: Response, body: ClipRequest | None = None,
                  session: Session = Depends(get_session), user: str = CurrentUser):
     e = session.get(DetectedEvent, moment_id)
     if e is None:
@@ -176,7 +214,12 @@ def request_clip(moment_id: uuid.UUID, request: Request, response: Response,
                     background_blur=settings.clip_background_blur, background_dim=settings.clip_background_dim)
         session.add(clip)
         session.flush()
-    audit(session, user, "clip.requested", "clip", clip.id, {"moment": str(e.id), "streamer": st.username})
+    if body is not None or existing is None:
+        chosen = body or ClipRequest()
+        clip.template, clip.subtitles_enabled = chosen.template, chosen.subtitles_enabled
+        clip.template_options = {"crop_x": chosen.crop_x, "fill": chosen.fill}
+    audit(session, user, "clip.requested", "clip", clip.id,
+          {"moment": str(e.id), "streamer": st.username, "template": clip.template})
     session.commit()
     return _out(clip, st, e)
 
@@ -219,6 +262,13 @@ def update_clip(clip_id: uuid.UUID, body: ClipUpdate, session: Session = Depends
         clip.background_blur = body.background_blur
     if body.background_dim is not None:
         clip.background_dim = body.background_dim
+    if body.template is not None:
+        clip.template = body.template
+    if body.subtitles_enabled is not None:
+        clip.subtitles_enabled = body.subtitles_enabled
+    for option in ("crop_x", "fill"):
+        if getattr(body, option) is not None:
+            clip.template_options = {**(clip.template_options or {}), option: getattr(body, option)}
     if body.subtitles is not None:
         clip.subtitle_cues = _clean_cues(body.subtitles, clip.duration_seconds)
         clip.subtitle_error = None
@@ -262,19 +312,124 @@ def delete_clip(clip_id: uuid.UUID, request: Request, session: Session = Depends
     session.commit()
 
 
-@router.get("/clips/{clip_id}/background-preview")
-def preview_background(clip_id: uuid.UUID, request: Request, blur: int = Query(12, **BLUR), dim: int = Query(8, **DIM),
-                       at: float = Query(20, ge=0, le=3600), session: Session = Depends(get_session)):
-    """How the clip looks with this background, in a fraction of a second. Changes nothing."""
-    _, _, e = _one(session, clip_id)
+def _preview(request: Request, event: DetectedEvent, template: str, crop_x: float, blur: int, dim: int,
+             at: float, fill: float = 1.0) -> Response:
     settings = request.app.state.settings
-    source = stored_file(settings.media_dir, e.footage_path)
+    source = stored_file(settings.media_dir, event.footage_path)
     if source is None:
         raise HTTPException(404, "O vídeo deste momento já não existe")
     try:
-        image = background_preview(source, at, RenderConfig(ffmpeg=settings.ffmpeg_path), blur, dim)
+        image = background_preview(source, at, RenderConfig(ffmpeg=settings.ffmpeg_path), blur, dim, template, crop_x,
+                                   fill)
     except RenderError as exc:
         raise HTTPException(503, "Não foi possível gerar a pré-visualização") from exc
+    return Response(image, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+@router.get("/moments/{moment_id}/preview")
+def preview_moment(moment_id: uuid.UUID, request: Request, template: Template = "classic",
+                   crop_x: float = Query(0.5, **CROP), fill: float = Query(1.0, **CROP),
+                   at: float | None = Query(None, ge=0, le=3600), session: Session = Depends(get_session)):
+    """How a clip of this moment would look. Changes nothing."""
+    e = session.get(DetectedEvent, moment_id)
+    if e is None:
+        raise HTTPException(404, "Momento não encontrado")
+    settings = request.app.state.settings
+    peak = (e.event_at - e.window_start).total_seconds()
+    return _preview(request, e, template, crop_x, settings.clip_background_blur, settings.clip_background_dim,
+                    peak if at is None else at, fill)
+
+
+@router.get("/clips/{clip_id}/background-preview")
+def preview_background(clip_id: uuid.UUID, request: Request, blur: int = Query(12, **BLUR), dim: int = Query(8, **DIM),
+                       at: float = Query(20, ge=0, le=3600), template: Template = "classic",
+                       crop_x: float = Query(0.5, **CROP), fill: float = Query(1.0, **CROP),
+                       session: Session = Depends(get_session)):
+    """How the clip looks with these choices, in a fraction of a second. Changes nothing."""
+    _, _, e = _one(session, clip_id)
+    return _preview(request, e, template, crop_x, blur, dim, at, fill)
+
+
+def _facecam_view(request: Request, session: Session, clip: Clip, st: Streamer, e: DetectedEvent,
+                  detect_again: bool = False) -> dict:
+    """Which facecam box this clip uses: set in the clip, the streamer's default, or found automatically."""
+    options = dict(clip.template_options or {})
+    auto = options.get("facecam_auto")
+    detection = {k: auto[k] for k in ("kind", "found", "total")} if auto else None
+    view = {"streamer_default": st.facecam_box, "detection": detection}
+    if not detect_again:
+        if options.get("facecam_source") == "clip":
+            return {**view, "box": options.get("facecam"), "source": "clip"}
+        if options.get("facecam_source") == "none":
+            return {**view, "box": None, "source": "none"}
+        if st.facecam_box:
+            return {**view, "box": st.facecam_box, "source": "streamer"}
+    service = request.app.state.facecam
+    footage = stored_file(request.app.state.settings.media_dir, e.footage_path)
+    if auto is None or detect_again:
+        if not service.available or footage is None:
+            return {**view, "box": None, "source": "unavailable"}
+        found = service.detect(footage)
+        auto = {"box": found.box.as_dict() if found.box else None, "kind": found.kind, "found": found.found,
+                "total": found.total}
+        options["facecam_auto"] = auto
+        clip.template_options = options
+        session.commit()
+        view["detection"] = {k: auto[k] for k in ("kind", "found", "total")}
+    return {**view, "box": auto["box"], "source": "auto"}
+
+
+@router.get("/clips/{clip_id}/facecam")
+def clip_facecam(clip_id: uuid.UUID, request: Request, session: Session = Depends(get_session)):
+    clip, st, e = _one(session, clip_id)
+    return _facecam_view(request, session, clip, st, e)
+
+
+@router.post("/clips/{clip_id}/facecam/detect")
+def detect_clip_facecam(clip_id: uuid.UUID, request: Request, session: Session = Depends(get_session)):
+    """Look for the facecam again and use what is found in this clip."""
+    clip, st, e = _one(session, clip_id)
+    clip.template_options = {k: v for k, v in (clip.template_options or {}).items()
+                             if k not in ("facecam", "facecam_source")}
+    return _facecam_view(request, session, clip, st, e, detect_again=True)
+
+
+@router.put("/clips/{clip_id}/facecam")
+def set_clip_facecam(clip_id: uuid.UUID, body: FacecamIn, request: Request, session: Session = Depends(get_session),
+                     user: str = CurrentUser):
+    clip, st, e = _one(session, clip_id)
+    options = dict(clip.template_options or {})
+    options["facecam"] = body.box.model_dump() if body.box else None
+    options["facecam_source"] = "clip" if body.box else "none"
+    clip.template_options = options
+    audit(session, user, "clip.facecam_set", "clip", clip.id, {"none": body.box is None})
+    session.commit()
+    return _facecam_view(request, session, clip, st, e)
+
+
+@router.delete("/clips/{clip_id}/facecam")
+def reset_clip_facecam(clip_id: uuid.UUID, request: Request, session: Session = Depends(get_session)):
+    """Back to the streamer's default or the automatic detection."""
+    clip, st, e = _one(session, clip_id)
+    clip.template_options = {k: v for k, v in (clip.template_options or {}).items()
+                             if k not in ("facecam", "facecam_source")}
+    session.commit()
+    return _facecam_view(request, session, clip, st, e)
+
+
+@router.get("/clips/{clip_id}/source-frame")
+def clip_source_frame(clip_id: uuid.UUID, request: Request, at: float = Query(20, ge=0, le=3600),
+                      session: Session = Depends(get_session)):
+    """A frame of the original video of the moment, before any format is applied."""
+    _, _, e = _one(session, clip_id)
+    settings = request.app.state.settings
+    footage = stored_file(settings.media_dir, e.footage_path)
+    if footage is None:
+        raise HTTPException(404, "O vídeo deste momento já não existe")
+    try:
+        image = source_frame(footage, at, RenderConfig(ffmpeg=settings.ffmpeg_path))
+    except RenderError as exc:
+        raise HTTPException(503, "Não foi possível ler o vídeo") from exc
     return Response(image, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
 
 

@@ -78,6 +78,7 @@ class DetectionWorker:
         self._extract = extract
         self._before = before_seconds
         self._after = after_seconds
+        self._analysed: dict = {}  # livestream -> start of the last analysed segment, kept across pauses
         self._lookback = timedelta(seconds=startup_lookback_seconds)
         self._tracks: dict[uuid.UUID, _Track] = {}
         self._chat = chat
@@ -146,9 +147,12 @@ class DetectionWorker:
                     platform=st.platform,
                     name=st.display_name or st.username,
                     since=max(rec.started_at, now - self._lookback),
+                    last_start=self._analysed.get(lid),  # e.g. resumed after a pause
                 )
                 self._tracks[lid] = track
             moments = await self._process(track, active)
+            if track.last_start:
+                self._analysed[lid] = track.last_start
             if not active:
                 moments += track.detector.flush()
                 del self._tracks[lid]

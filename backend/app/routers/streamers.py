@@ -2,11 +2,14 @@ import uuid
 from datetime import datetime
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from pydantic import BaseModel
 from sqlalchemy import func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import Session
 
 from app.clips.storage import remove_streamer_clips
+from app.recording.pause import load_pause, save_pause
+from app.routers.clips import FacecamIn
 from app.deps import audit, get_session
 from app.models import (
     AuditLog,
@@ -234,6 +237,35 @@ def streamer_livestreams(streamer_id: uuid.UUID, session: Session = Depends(get_
 
 
 # ---------------------------------------------------------------- audit
+class PauseIn(BaseModel):
+    paused: bool
+
+
+@router.put("/streamers/{streamer_id}/facecam")
+def set_streamer_facecam(streamer_id: uuid.UUID, body: FacecamIn, session: Session = Depends(get_session),
+                         user: str = CurrentUser):
+    """Default facecam box for this streamer's next clips (None: no default)."""
+    st = get_or_404(session, streamer_id)
+    st.facecam_box = body.box.model_dump() if body.box else None
+    audit(session, user, "streamer.facecam_set", "streamer", st.id, {"username": st.username})
+    session.commit()
+    return {"facecam_box": st.facecam_box}
+
+
+@router.get("/recording/pause")
+def recording_pause(session: Session = Depends(get_session)):
+    return load_pause(session)
+
+
+@router.put("/recording/pause")
+def set_recording_pause(body: PauseIn, session: Session = Depends(get_session), user: str = CurrentUser):
+    """Stops or resumes every recording at once; each streamer's own settings stay as they are."""
+    value = save_pause(session, body.paused, utcnow())
+    audit(session, user, "recording.paused" if body.paused else "recording.resumed")
+    session.commit()
+    return value
+
+
 @router.get("/audit", response_model=list[AuditOut])
 def list_audit(limit: int = Query(30, ge=1, le=200), session: Session = Depends(get_session)):
     return list(session.scalars(select(AuditLog).order_by(AuditLog.at.desc()).limit(limit)))

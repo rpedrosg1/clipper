@@ -15,6 +15,7 @@ from app.chat.worker import HEARTBEAT_KEY as CHAT_HEARTBEAT_KEY
 from app.chat.youtube import HEARTBEAT_KEY as YOUTUBE_CHAT_HEARTBEAT_KEY
 from app.clips.worker import HEARTBEAT_KEY as CLIPS_HEARTBEAT_KEY
 from app.recording.manager import HEARTBEAT_KEY as RECORDER_HEARTBEAT_KEY
+from app.recording.pause import load_pause
 from app.platforms.twitch_user import TwitchUserTokenStore
 from app.services.monitor import HEARTBEAT_KEY
 from app.services.sse import sse_stream
@@ -219,6 +220,11 @@ def alerts(request: Request, session: Session = Depends(get_session)):
         for name, p in (monitor.value.get("platforms") or {}).items():
             if p.get("status") == "error":
                 add("platform_error", "warning", f"{name}: {p.get('last_error') or 'erro na verificação'}", "/saude")
+
+    pause = load_pause(session)
+    if pause["paused"]:
+        add("recording_paused", "warning", "As gravações estão em pausa: não estão a ser criados momentos novos.",
+            "/streamers")
 
     wants_recording = session.scalar(
         select(func.count()).select_from(Streamer).where(Streamer.recording_enabled.is_(True))

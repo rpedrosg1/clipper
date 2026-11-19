@@ -9,7 +9,8 @@ Rules:
 - a process that exits or stalls is restarted with backoff (5 s doubling, max 60 s);
 - no new footage for `fail_after_seconds` -> FAILED, reported once (Discord + audit), retries go on;
   footage flowing again -> RECORDING;
-- livestream ended, permission withdrawn or recording disabled -> process stopped, row STOPPED.
+- livestream ended, permission withdrawn or recording disabled -> process stopped, row STOPPED;
+- all recordings paused (M11) -> every process stopped, rows STOPPED "paused"; resuming reuses the same rows.
 """
 
 import logging
@@ -33,6 +34,7 @@ from app.models import (
     SystemConfiguration,
 )
 from app.recording.buffer import buffer_usage, list_segments, prune
+from app.recording.pause import load_pause
 from app.recording.process import segmenter_argv, source_argv
 
 log = logging.getLogger("clipper.recorder")
@@ -69,6 +71,7 @@ class RecordingManager:
         streamlink: str = "streamlink",
         ffmpeg: str = "ffmpeg",
     ):
+        self._paused = False
         self._sf = session_factory
         self._adapters = adapters
         self._notifier = notifier
@@ -131,7 +134,8 @@ class RecordingManager:
     # ------------------------------------------------------------------ tick
     async def tick(self, now: datetime) -> None:
         with self._sf() as s:
-            wanted = self._wanted(s)
+            self._paused = load_pause(s)["paused"]
+            wanted = {} if self._paused else self._wanted(s)
             await self._stop_unwanted(s, wanted, now)
             await self._check_active(s, wanted, now)
             self._check_waiting(s, wanted, now)
@@ -148,6 +152,7 @@ class RecordingManager:
                 "buffer_bytes": usage,
                 "buffer_limit_bytes": self._max_total_bytes,
                 "buffer_seconds": self._buffer_seconds,
+                "paused": self._paused,
             }
             row = s.get(SystemConfiguration, HEARTBEAT_KEY)
             if row:
@@ -164,7 +169,10 @@ class RecordingManager:
             if rec.livestream_id in wanted:
                 continue
             lv = s.get(Livestream, rec.livestream_id)
-            reason = "stream_ended" if lv is None or lv.ended_at is not None else "recording_disabled"
+            if lv is None or lv.ended_at is not None:
+                reason = "stream_ended"
+            else:
+                reason = "paused" if self._paused else "recording_disabled"
             act = self._active.pop(rec.livestream_id, None)
             if act:
                 await act.handle.stop()

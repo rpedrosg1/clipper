@@ -77,6 +77,7 @@ class Settings(BaseSettings):
     clip_background_blur: int = 12               # starting values of each new clip (4-40)
     clip_background_dim: int = 8                 # percent (0-70)
     clip_game_aliases: dict[str, list[str]] = {}  # more short game names for hashtags, as JSON
+    facecam_model_path: str = "/srv/models/face_detection_yunet_2023mar.onnx"  # YuNet, MIT (OpenCV Zoo)
     clip_subtitles_enabled: bool = True          # local speech recognition (free; model downloaded once)
     clip_whisper_model: str = "small"
     clips_max_total_gb: float = 20.0             # no new clips above this

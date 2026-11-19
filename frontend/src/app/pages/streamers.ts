@@ -4,7 +4,7 @@ import { RouterLink } from '@angular/router';
 import { Api, StreamerPatch } from '../api';
 import { Events } from '../events';
 import { Permission, Platform, Streamer } from '../models';
-import { PLATFORM_LABEL, errorMessage, formatRelative } from '../util';
+import { PLATFORM_LABEL, errorMessage, formatDateTime, formatRelative } from '../util';
 
 @Component({
   selector: 'app-streamers',
@@ -21,6 +21,21 @@ import { PLATFORM_LABEL, errorMessage, formatRelative } from '../util';
     @if (notice()) {
       <p class="muted" role="status">{{ notice() }}</p>
     }
+
+    <div class="pause-bar" [class.paused]="paused()">
+      <label class="format-switch">
+        <input class="switch" type="checkbox" role="switch" [checked]="!paused()" [disabled]="pausing()"
+               (change)="setPaused(!$any($event.target).checked)" />
+        <b>{{ paused() ? 'Gravações em pausa' : 'Gravações ativas' }}</b>
+      </label>
+      <span class="muted">
+        @if (paused()) {
+          Desde {{ since() }}. Ao retomar, voltam a gravar os mesmos streamers. A monitorização continua.
+        } @else {
+          Desliga para parar todas as gravações sem mudar as escolhas de cada streamer.
+        }
+      </span>
+    </div>
 
     <form class="add-form" (submit)="add($event, platform.value, username.value); username.value = ''">
       <label class="field">
@@ -185,6 +200,10 @@ export class Streamers implements OnInit {
   protected loaded = signal(false);
   protected busy = signal(false);
   protected simulation = signal(false);
+  protected paused = signal(false);
+  protected pausing = signal(false);
+  private pausedSince = signal<string | null>(null);
+  protected since = () => formatDateTime(this.pausedSince());
   protected editing = signal<Streamer | null>(null);
 
   constructor() {
@@ -201,9 +220,27 @@ export class Streamers implements OnInit {
   protected label = (p: Platform) => PLATFORM_LABEL[p];
   protected relative = (iso: string | null) => formatRelative(iso);
 
+  async setPaused(paused: boolean): Promise<void> {
+    this.pausing.set(true);
+    try {
+      const pause = await this.api.setRecordingPause(paused);
+      this.paused.set(pause.paused);
+      this.pausedSince.set(pause.since);
+      this.notice.set(paused ? 'Gravações em pausa. Param dentro de segundos.' : 'Gravações retomadas.');
+      this.error.set(null);
+    } catch (e) {
+      this.error.set(errorMessage(e));
+    } finally {
+      this.pausing.set(false);
+    }
+  }
+
   async load(): Promise<void> {
     try {
       this.streamers.set(await this.api.streamers());
+      const pause = await this.api.recordingPause();
+      this.paused.set(pause.paused);
+      this.pausedSince.set(pause.since);
       this.error.set(null);
     } catch (e) {
       this.error.set(errorMessage(e));

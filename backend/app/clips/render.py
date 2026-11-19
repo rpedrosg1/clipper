@@ -1,8 +1,4 @@
-"""Turn a moment's footage into a vertical clip (1080x1920, H.264/AAC MP4) with ffmpeg.
-
-The whole picture stays visible and undistorted, centred over a blurred copy of itself: a centre crop
-of a 16:9 stream loses the facecam and most of the game. The blur is done at quarter size (much cheaper).
-"""
+"""Turn a moment's footage into a vertical clip (1080x1920, H.264/AAC MP4) with ffmpeg, in the chosen format."""
 
 import json
 import logging
@@ -13,7 +9,8 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 
 from app.clips.suggestions import suggest_hashtags, suggest_title
-from app.clips.subtitles import Cue, Transcript, cue_dict, group_cues, subtitle_top, title_bottom
+from app.clips.subtitles import Cue, Transcript, cue_dict, group_cues
+from app.clips.templates import CLASSIC, template_filter, text_positions
 from app.clips.textlayer import Fonts, build_text_layer
 
 log = logging.getLogger("clipper.clips")
@@ -65,30 +62,36 @@ class ClipJob:
     streamer: str | None = None  # with these, the first transcription also suggests title and hashtags
     category: str | None = None
     peak_seconds: float = 0
-
-
-def vertical_filter(width: int, height: int, with_text: bool = False, blur: int = 12, dim: int = 8) -> str:
-    text = ("[mid];[1:v]format=rgba[text];[mid][text]overlay=0:0:eof_action=pass" if with_text else "")
-    small = f"{width // 4}:{height // 4}"
-    return (
-        "[0:v]split=2[bg][fg];"
-        f"[bg]scale={small}:force_original_aspect_ratio=increase,crop={small},gblur=sigma={blur},"
-        f"scale={width}:{height},eq=brightness={-dim / 100:.2f}[back];"
-        f"[fg]scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2:flags=lanczos[front];"
-        f"[back][front]overlay=(W-w)/2:(H-h)/2,setsar=1{text},format=yuv420p[v]"
-    )
+    template: str = CLASSIC
+    show_subtitles: bool = True  # off: the text is kept, but not drawn on the video
+    crop_x: float = 0.5
+    fill: float = 1.0  # Full Screen: 0 = whole picture, 1 = screen filled
 
 
 def _or(value: int | None, default: int) -> int:
     return default if value is None else value
 
 
-def background_preview(source: Path, at: float, cfg: RenderConfig, blur: int, dim: int) -> bytes:
-    """One frame of the clip layout (JPEG, half size), to judge the background without generating the clip."""
-    graph = vertical_filter(cfg.width, cfg.height, False, blur, dim) + f";[v]scale={cfg.width // 2}:-2[small]"
+def background_preview(source: Path, at: float, cfg: RenderConfig, blur: int, dim: int, template: str = CLASSIC,
+                       crop_x: float = 0.5, fill: float = 1.0) -> bytes:
+    """One frame of the clip layout (JPEG, half size), to judge the format without generating the clip."""
+    graph = (template_filter(template, cfg.width, cfg.height, False, blur, dim, crop_x, fill)
+             + f";[v]scale={cfg.width // 2}:-2[small]")
     proc = subprocess.run(
         [cfg.ffmpeg, "-hide_banner", "-loglevel", "error", "-ss", f"{at:.2f}", "-i", str(source), "-filter_complex",
          graph, "-map", "[small]", "-frames:v", "1", "-c:v", "mjpeg", "-q:v", "4", "-f", "image2pipe", "-"],
+        capture_output=True, timeout=30,
+    )
+    if proc.returncode != 0 or not proc.stdout:
+        raise RenderError(f"ffmpeg failed: {proc.stderr.decode(errors='replace').strip()[-300:]}")
+    return proc.stdout
+
+
+def source_frame(source: Path, at: float, cfg: RenderConfig, width: int = 960) -> bytes:
+    """One frame of the original video (JPEG), e.g. to draw the facecam box on."""
+    proc = subprocess.run(
+        [cfg.ffmpeg, "-hide_banner", "-loglevel", "error", "-ss", f"{at:.2f}", "-i", str(source), "-frames:v", "1",
+         "-vf", f"scale={width}:-2", "-c:v", "mjpeg", "-q:v", "4", "-f", "image2pipe", "-"],
         capture_output=True, timeout=30,
     )
     if proc.returncode != 0 or not proc.stdout:
@@ -111,7 +114,8 @@ def _probe(path: Path, cfg: RenderConfig) -> RenderResult:
 
 
 def render_vertical(source: Path, out: Path, cfg: RenderConfig | None = None, text_layer: Path | None = None,
-                    blur: int | None = None, dim: int | None = None) -> RenderResult:
+                    blur: int | None = None, dim: int | None = None, template: str = CLASSIC,
+                    crop_x: float = 0.5, fill: float = 1.0) -> RenderResult:
     """Render to a temporary file and move it into place only once it is known to be good."""
     cfg = cfg or RenderConfig()
     source, out = Path(source), Path(out)
@@ -120,8 +124,9 @@ def render_vertical(source: Path, out: Path, cfg: RenderConfig | None = None, te
     cmd = [
         cfg.ffmpeg, "-y", "-hide_banner", "-nostats", "-loglevel", "error", "-i", str(source),
         *(["-f", "concat", "-safe", "0", "-i", str(text_layer)] if text_layer else []),
-        "-filter_complex", vertical_filter(cfg.width, cfg.height, bool(text_layer), _or(blur, cfg.background_blur),
-                                           _or(dim, cfg.background_dim)), "-map", "[v]", "-map", "0:a:0?",
+        "-filter_complex", template_filter(template, cfg.width, cfg.height, bool(text_layer),
+                                           _or(blur, cfg.background_blur), _or(dim, cfg.background_dim), crop_x, fill),
+        "-map", "[v]", "-map", "0:a:0?",
         "-c:v", "libx264", "-preset", cfg.preset, "-crf", str(cfg.crf), "-threads", str(cfg.threads),
         "-c:a", "aac", "-b:a", cfg.audio_bitrate, "-ar", "48000", "-movflags", "+faststart", "-f", "mp4", str(part),
     ]
@@ -164,16 +169,18 @@ def make_clip(source: Path, out: Path, cfg: RenderConfig | None = None,
             if not job.title:
                 extra["title"] = suggest_title(said, job.peak_seconds, job.streamer, job.category, cfg.game_aliases)
     title = job.title or extra.get("title")
-    background = {"blur": job.background_blur, "dim": job.background_dim}
-    if not cues and not title:
-        return replace(render_vertical(source, out, cfg, **background), **extra)
+    look = {"blur": job.background_blur, "dim": job.background_dim, "template": job.template, "crop_x": job.crop_x,
+            "fill": job.fill}
+    shown = cues if job.show_subtitles else []
+    if not shown and not title:
+        return replace(render_vertical(source, out, cfg, **look), **extra)
     out.parent.mkdir(parents=True, exist_ok=True)
     folder = out.with_suffix(".text")
     try:
         size = _probe(source, cfg)
-        layer = build_text_layer(cues, title, subtitle_top(size.width, size.height, cfg.width, cfg.height),
-                                 title_bottom(size.width, size.height, cfg.width, cfg.height), size.duration_seconds,
-                                 folder, cfg.fonts, cfg.width, cfg.height)
-        return replace(render_vertical(source, out, cfg, text_layer=layer, **background), **extra)
+        top, title_y = text_positions(job.template, size.width, size.height, cfg.width, cfg.height, job.fill)
+        layer = build_text_layer(shown, title, top, title_y, size.duration_seconds, folder, cfg.fonts,
+                                 cfg.width, cfg.height)
+        return replace(render_vertical(source, out, cfg, text_layer=layer, **look), **extra)
     finally:
         shutil.rmtree(folder, ignore_errors=True)

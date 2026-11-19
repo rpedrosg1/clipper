@@ -78,6 +78,7 @@ class Streamer(Base):
     last_live_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     discovered_via: Mapped[str | None] = mapped_column(String(200))  # topic that suggested this streamer
+    facecam_box: Mapped[dict | None] = mapped_column(JSON)  # default webcam position (M2), relative 0..1
 
     livestreams: Mapped[list["Livestream"]] = relationship(
         back_populates="streamer", cascade="all, delete-orphan", passive_deletes=True
@@ -247,6 +248,9 @@ class Clip(Base):
     hashtags: Mapped[str | None] = mapped_column(String(500))
     background_blur: Mapped[int] = mapped_column(Integer, default=12, server_default="12")
     background_dim: Mapped[int] = mapped_column(Integer, default=8, server_default="8")
+    template: Mapped[str] = mapped_column(String(20), default="classic", server_default="classic")
+    template_options: Mapped[dict] = mapped_column(JSON, default=dict, server_default="{}")
+    subtitles_enabled: Mapped[bool] = mapped_column(Boolean, default=True, server_default=text("true"))
     error: Mapped[str | None] = mapped_column(String(500))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
     rendered_at: Mapped[datetime | None] = mapped_column(UTCDateTime)

@@ -203,6 +203,22 @@ export interface Moment {
 
 export type ClipStatus = 'DETECTED' | 'PROCESSING' | 'READY_FOR_REVIEW' | 'APPROVED' | 'REJECTED' | 'PUBLISHED' | 'FAILED';
 
+export interface FacecamBox {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+}
+
+export interface FacecamView {
+  box: FacecamBox | null;
+  source: 'clip' | 'none' | 'streamer' | 'auto' | 'unavailable';
+  detection: { kind: 'overlay' | 'camera_fills' | 'none'; found: number; total: number } | null;
+  streamer_default: FacecamBox | null;
+}
+
+export type ClipTemplate = 'classic' | 'fullscreen';
+
 export type WordColor = 'yellow' | 'green' | 'red' | 'blue' | 'pink';
 
 export interface WordStyle {
@@ -247,6 +263,10 @@ export interface Clip {
   hashtags: string | null;
   background_blur: number;
   background_dim: number;
+  template: ClipTemplate;
+  subtitles_enabled: boolean;
+  crop_x: number;
+  fill: number;
   created_at: string;
   rendered_at: string | null;
   reviewed_at: string | null;
