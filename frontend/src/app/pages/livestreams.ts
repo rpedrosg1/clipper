@@ -52,7 +52,6 @@ const REASON: Record<string, string> = {
             <tr>
               <td>
                 <div class="who">
-                  <span class="tally" [class.on]="!l.ended_at" aria-hidden="true"></span>
                   <div>
                     <span class="name">{{ l.username }}</span>
                     <div class="muted">{{ platform(l.platform) }}</div>
@@ -60,7 +59,7 @@ const REASON: Record<string, string> = {
                 </div>
               </td>
               <td>{{ l.title || '—' }}</td>
-              <td>{{ date(l.started_at) }}</td>
+              <td class="nowrap">{{ date(l.started_at) }}</td>
               <td class="num">{{ duration(l) }}</td>
               <td>
                 @if (!l.ended_at) {
@@ -81,7 +80,7 @@ const REASON: Record<string, string> = {
               </td>
               <td>
                 @if (l.moments) {
-                  <a [routerLink]="['/momentos']" [queryParams]="{ livestream: l.id }">{{ l.moments }} momento{{ l.moments === 1 ? '' : 's' }} ›</a>
+                  <a class="nowrap" [routerLink]="['/momentos']" [queryParams]="{ livestream: l.id }">{{ l.moments }} momento{{ l.moments === 1 ? '' : 's' }} ›</a>
                 } @else {
                   <span class="muted">—</span>
                 }

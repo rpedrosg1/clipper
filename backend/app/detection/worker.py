@@ -20,6 +20,7 @@ from typing import Callable
 
 from sqlalchemy import select
 
+from app.chat.counter import chat_extra
 from app.chat.store import ChatStore
 from app.detection.audio import segment_loudness
 from app.detection.scoring import DetectorConfig, Moment, MomentDetector, window_for
@@ -30,11 +31,19 @@ from app.models import (
     Livestream,
     Recording,
     Streamer,
+    SystemConfiguration,
 )
-from app.recording.buffer import extract_window, list_segments
+from app.recording.buffer import extract_window, footage_seconds, list_segments
 from app.settings_store import load_detection
 
 log = logging.getLogger("clipper.detector")
+
+SKIPPED_KEY = "detection:skipped"  # moments thrown away for lack of video, shown as a warning
+SKIPPED_KEEP = 50
+
+
+class ShortFootage(Exception):
+    pass
 
 
 @dataclass
@@ -59,6 +68,8 @@ class DetectionWorker:
         config: DetectorConfig,
         loudness: Callable[[Path], list[float]] = segment_loudness,
         extract: Callable = extract_window,
+        probe: Callable[[Path], float] = footage_seconds,
+        min_footage_seconds: int = 40,
         before_seconds: int = 40,
         after_seconds: int = 15,
         startup_lookback_seconds: int = 60,
@@ -76,6 +87,8 @@ class DetectionWorker:
         self._config = config
         self._loudness = loudness
         self._extract = extract
+        self._probe = probe
+        self._min_footage = min_footage_seconds
         self._before = before_seconds
         self._after = after_seconds
         self._analysed: dict = {}  # livestream -> start of the last analysed segment, kept across pauses
@@ -228,8 +241,27 @@ class DetectionWorker:
             "reaction_rate": sum(r.get("e", 0) + r.get("l", 0) for r in near) / len(near),
         }
 
+    def _remember_skip(self, streamer_id: uuid.UUID, name: str, at: datetime, reason: str) -> None:
+        with self._sf() as s:
+            row = s.get(SystemConfiguration, SKIPPED_KEY)
+            recent = list(row.value.get("recent", [])) if row else []
+            recent.append({"at": at.isoformat(), "streamer": name, "streamer_id": str(streamer_id), "reason": reason})
+            value = {"recent": recent[-SKIPPED_KEEP:]}
+            if row is None:
+                s.add(SystemConfiguration(key=SKIPPED_KEY, value=value))
+            else:
+                row.value = value
+            s.commit()
+
     async def _save(self, livestream_id: uuid.UUID, track: _Track, m: Moment) -> None:
         start, end = window_for(m, self._before, self._after)
+        signals = dict(m.signals)
+        if self._chat is not None:  # recorded for M6 to judge, not part of the score
+            center = m.peak_at + self._chat_offset
+            rows = self._chat.read(str(track.streamer_id), center - timedelta(seconds=15), center + timedelta(seconds=16))
+            extra = chat_extra(rows, center)
+            if extra:
+                signals["chat_extra"] = extra
         event = DetectedEvent(
             id=uuid.uuid4(),
             streamer_id=track.streamer_id,
@@ -239,7 +271,7 @@ class DetectionWorker:
             window_start=start,
             window_end=end,
             event_type=m.event_type,
-            signals=m.signals,
+            signals=signals,
             confidence=m.confidence,
             engagement=m.engagement,
             status=EventStatus.DETECTED.value,
@@ -247,11 +279,17 @@ class DetectionWorker:
         out = self._events_dir / f"{event.id}.mp4"
         try:
             await asyncio.to_thread(self._extract, track.directory, start, end, out)
+            seconds = await asyncio.to_thread(self._probe, out)
+            if seconds < self._min_footage:
+                raise ShortFootage(f"só {seconds:.0f} s de vídeo (mínimo {self._min_footage} s)")
             event.footage_path = str(out)
-        except Exception as exc:
-            event.status = EventStatus.FAILED.value
-            event.error = f"{type(exc).__name__}: {exc}"[:500]
-            log.error("footage copy failed", extra={"event": str(event.id), "error": event.error})
+        except Exception as exc:  # a moment without its video is useless: report it, keep nothing
+            out.unlink(missing_ok=True)
+            reason = f"{type(exc).__name__}: {exc}"[:300]
+            log.error("moment dropped: no usable footage", extra={
+                "streamer": str(track.streamer_id), "at": m.peak_at.isoformat(), "error": reason})
+            self._remember_skip(track.streamer_id, track.name, m.peak_at, reason)
+            return
         with self._sf() as s:
             live = s.get(Livestream, livestream_id)
             if live is not None:  # what the stream was showing when this moment was found

@@ -9,7 +9,11 @@ from pathlib import Path
 
 from sqlalchemy import select
 
+from dataclasses import replace
+
+from app.clips.facecam import Detection, chosen_box, detection_dict
 from app.clips.render import ClipJob, RenderResult
+from app.clips.templates import DEFAULT_CAM_SIZE, DEFAULT_CORNER, DEFAULT_SPLIT, GAMEPLAY, SPLIT
 from app.clips.storage import clips_dir, stored_file
 from app.clips.subtitles import repair_cue_times
 from app.models import Clip, ClipStatus, DetectedEvent, Streamer, SystemConfiguration, utcnow
@@ -22,8 +26,9 @@ HEARTBEAT_SECONDS = 15  # also while rendering, which takes longer than the "ali
 
 class ClipWorker:
     def __init__(self, session_factory, media_root, render: Callable[[Path, Path, ClipJob], RenderResult], bus=None,
-                 notifier=None, dashboard_url: str = ""):
+                 notifier=None, dashboard_url: str = "", detect: Callable[[Path], Detection] | None = None):
         self._sf = session_factory
+        self._detect = detect  # finds the facecam for Gameplay Focus when nothing else says where it is
         self._media = Path(media_root)
         self._render = render
         self._bus = bus
@@ -71,16 +76,38 @@ class ClipWorker:
             event = s.get(DetectedEvent, clip.event_id)
             source = stored_file(self._media, event.footage_path if event else None)
             cues = repair_cue_times(clip.subtitle_cues) if clip.subtitle_cues is not None else None
+            options = clip.template_options or {}
+            streamer = s.get(Streamer, clip.streamer_id)
+            cam, cam_source = chosen_box(options, streamer.facecam_box) if clip.template in (GAMEPLAY, SPLIT) else (None, "")
             job = ClipJob(title=clip.title, cues=cues, language=clip.subtitle_language,
                           background_blur=clip.background_blur, background_dim=clip.background_dim,
-                          streamer=s.get(Streamer, clip.streamer_id).username,
+                          streamer=streamer.username,
                           category=event.category_name if event else None,
                           peak_seconds=(event.event_at - clip.start_at).total_seconds() if event else 0,
                           template=clip.template, show_subtitles=clip.subtitles_enabled,
-                          crop_x=(clip.template_options or {}).get("crop_x", 0.5),
-                          fill=(clip.template_options or {}).get("fill", 1.0))
+                          crop_x=options.get("crop_x", 0.5), fill=options.get("fill", 1.0), cam=cam,
+                          cam_corner=options.get("cam_corner", DEFAULT_CORNER),
+                          cam_size=options.get("cam_size", DEFAULT_CAM_SIZE),
+                          split=options.get("split", DEFAULT_SPLIT), subtitle_y=options.get("subtitle_y"),
+                          subtitle_style=options.get("subtitle_style", "classic"))
             s.commit()
-            return clip.id, source, job
+            return clip.id, source, job, cam_source == "unknown"
+
+    async def _find_facecam(self, clip_id, source: Path, job: ClipJob) -> ClipJob:
+        """Detect once and keep the result in the clip, as the editor does. Never blocks the clip."""
+        if self._detect is None:
+            return job
+        try:
+            found = await asyncio.to_thread(self._detect, source)
+        except Exception as exc:
+            log.warning("facecam detection failed", extra={"clip": str(clip_id), "error": str(exc)[:200]})
+            return job
+        with self._sf() as s:
+            clip = s.get(Clip, clip_id)
+            if clip is not None:
+                clip.template_options = {**(clip.template_options or {}), "facecam_auto": detection_dict(found)}
+                s.commit()
+        return replace(job, cam=found.box.as_dict() if found.box else None)
 
     async def _render_alive(self, source: Path, out: Path, job: ClipJob) -> RenderResult:
         task = asyncio.create_task(asyncio.to_thread(self._render, source, out, job))
@@ -139,12 +166,14 @@ class ClipWorker:
         claimed = self._claim()
         if claimed is None:
             return False
-        clip_id, source, job = claimed
+        clip_id, source, job, unknown_cam = claimed
         await self._announce(clip_id, ClipStatus.PROCESSING.value)
         if source is None:
             self._fail(clip_id, "O vídeo do momento já não existe (apagado pela política de retenção)")
             await self._announce(clip_id, ClipStatus.FAILED.value)
             return True
+        if unknown_cam:
+            job = await self._find_facecam(clip_id, source, job)
         out = clips_dir(self._media) / f"{clip_id}.mp4"
         try:
             result = await self._render_alive(source, out, job)

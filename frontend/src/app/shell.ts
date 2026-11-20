@@ -13,22 +13,30 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
   template: `
     <div class="shell">
       <aside class="rail">
-        <div class="brand">Clipper</div>
+        <div class="brand"><span class="brand-dot" aria-hidden="true"></span>Clipper</div>
         <nav class="nav" aria-label="Principal">
-          <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">Visão geral</a>
-          <a routerLink="/streamers" routerLinkActive="active">Streamers</a>
-          <a routerLink="/temas" routerLinkActive="active">Temas e jogos</a>
-          <a routerLink="/diretos" routerLinkActive="active">Diretos</a>
-          <a routerLink="/momentos" routerLinkActive="active">
-            Momentos
-            @if (moments.unrated() > 0) {
-              <span class="badge" [attr.aria-label]="moments.unrated() + ' por avaliar'">{{ moments.unrated() }}</span>
-            }
-          </a>
-          <a routerLink="/clips" routerLinkActive="active">Clips</a>
-          <a routerLink="/integracoes" routerLinkActive="active">Integrações</a>
-          <a routerLink="/definicoes" routerLinkActive="active">Definições</a>
-          <a routerLink="/saude" routerLinkActive="active">Saúde do sistema</a>
+          <div class="nav-group" role="group" aria-label="Trabalho do dia">
+            <a routerLink="/" routerLinkActive="active" [routerLinkActiveOptions]="{ exact: true }">Visão geral</a>
+            <a routerLink="/momentos" routerLinkActive="active">
+              Momentos
+              @if (moments.unrated() > 0) {
+                <span class="badge" [attr.aria-label]="moments.unrated() + ' por avaliar'">{{ moments.unrated() }}</span>
+              }
+            </a>
+            <a routerLink="/clips" routerLinkActive="active">Clips</a>
+          </div>
+          <div class="nav-group" role="group" aria-label="Fontes">
+            <span class="nav-label" aria-hidden="true">Fontes</span>
+            <a routerLink="/streamers" routerLinkActive="active">Streamers</a>
+            <a routerLink="/temas" routerLinkActive="active">Temas e jogos</a>
+            <a routerLink="/diretos" routerLinkActive="active">Diretos</a>
+          </div>
+          <div class="nav-group" role="group" aria-label="Sistema">
+            <span class="nav-label" aria-hidden="true">Sistema</span>
+            <a routerLink="/integracoes" routerLinkActive="active">Integrações</a>
+            <a routerLink="/definicoes" routerLinkActive="active">Definições</a>
+            <a routerLink="/saude" routerLinkActive="active">Saúde do sistema</a>
+          </div>
         </nav>
         <div class="rail-foot">
           <span class="who" role="status">

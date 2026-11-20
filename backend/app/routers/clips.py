@@ -11,9 +11,12 @@ from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
+from app.clips.facecam import chosen_box, detection_dict
 from app.clips.render import RenderConfig, RenderError, background_preview, source_frame
+from app.clips.templates import CAM_SIZES, DEFAULT_CAM_SIZE, DEFAULT_CORNER, DEFAULT_SPLIT, SPLIT_LIMITS, SUBTITLE_HEIGHTS
 from app.clips.storage import remove_clip, stored_file
 from app.clips.subtitles import repair_cue_times
+from app.clips.suggestions import highlight_words
 from app.deps import audit, get_session
 from app.models import Clip, ClipStatus, DetectedEvent, PermissionStatus, Streamer, utcnow
 from app.security import CurrentUser
@@ -23,7 +26,13 @@ router = APIRouter(prefix="/api", tags=["clips"], dependencies=[CurrentUser])
 BLUR = {"ge": 4, "le": 40}
 DIM = {"ge": 0, "le": 70}
 CROP = {"ge": 0, "le": 1}
-Template = Literal["classic", "fullscreen"]
+Template = Literal["classic", "fullscreen", "gameplay", "split"]
+Corner = Literal["top-left", "top-right", "bottom-left", "bottom-right"]
+CAM_SIZE = {"ge": CAM_SIZES[0], "le": CAM_SIZES[1]}
+SPLIT_SHARE = {"ge": SPLIT_LIMITS[0], "le": SPLIT_LIMITS[1]}
+SUBTITLE_Y = {"ge": SUBTITLE_HEIGHTS[0], "le": SUBTITLE_HEIGHTS[1]}
+SubtitleStyle = Literal["classic", "bold", "yellow", "box"]
+WordColor = Literal["yellow", "green", "red", "blue", "pink"]
 REVIEWABLE = {ClipStatus.READY_FOR_REVIEW.value, ClipStatus.APPROVED.value, ClipStatus.REJECTED.value}
 
 
@@ -59,6 +68,9 @@ class ClipRequest(BaseModel):
     subtitles_enabled: bool = True
     crop_x: float = Field(default=0.5, **CROP)
     fill: float = Field(default=1.0, **CROP)
+    cam_corner: Corner = DEFAULT_CORNER
+    cam_size: float = Field(default=DEFAULT_CAM_SIZE, **CAM_SIZE)
+    split: float = Field(default=DEFAULT_SPLIT, **SPLIT_SHARE)
 
 
 class BoxBody(BaseModel):
@@ -116,6 +128,11 @@ class ClipOut(BaseModel):
     subtitles_enabled: bool
     crop_x: float
     fill: float
+    cam_corner: str
+    cam_size: float
+    split: float
+    subtitle_y: float | None
+    subtitle_style: str
     created_at: datetime
     rendered_at: datetime | None
     reviewed_at: datetime | None
@@ -133,6 +150,11 @@ class ClipUpdate(BaseModel):
     subtitles_enabled: bool | None = None
     crop_x: float | None = Field(default=None, **CROP)
     fill: float | None = Field(default=None, **CROP)
+    cam_corner: Corner | None = None
+    cam_size: float | None = Field(default=None, **CAM_SIZE)
+    split: float | None = Field(default=None, **SPLIT_SHARE)
+    subtitle_y: float | None = Field(default=None, **SUBTITLE_Y)  # sent as null: back to automatic
+    subtitle_style: SubtitleStyle | None = None
 
 
 def _clean_cues(cues: list[CueBody], duration: float | None) -> list[dict]:
@@ -165,7 +187,12 @@ def _out(c: Clip, st: Streamer, e: DetectedEvent) -> ClipOut:
         title=c.title, caption=c.caption, hashtags=c.hashtags, background_blur=c.background_blur,
         background_dim=c.background_dim, template=c.template, subtitles_enabled=c.subtitles_enabled,
         crop_x=(c.template_options or {}).get("crop_x", 0.5),
-        fill=(c.template_options or {}).get("fill", 1.0), created_at=c.created_at,
+        fill=(c.template_options or {}).get("fill", 1.0),
+        cam_corner=(c.template_options or {}).get("cam_corner", DEFAULT_CORNER),
+        cam_size=(c.template_options or {}).get("cam_size", DEFAULT_CAM_SIZE),
+        split=(c.template_options or {}).get("split", DEFAULT_SPLIT),
+        subtitle_y=(c.template_options or {}).get("subtitle_y"),
+        subtitle_style=(c.template_options or {}).get("subtitle_style", "classic"), created_at=c.created_at,
         rendered_at=c.rendered_at, reviewed_at=c.reviewed_at,
     )
 
@@ -218,6 +245,10 @@ def request_clip(moment_id: uuid.UUID, request: Request, response: Response, bod
         chosen = body or ClipRequest()
         clip.template, clip.subtitles_enabled = chosen.template, chosen.subtitles_enabled
         clip.template_options = {"crop_x": chosen.crop_x, "fill": chosen.fill}
+        if chosen.template == "gameplay":
+            clip.template_options |= {"cam_corner": chosen.cam_corner, "cam_size": chosen.cam_size}
+        if chosen.template == "split":
+            clip.template_options |= {"split": chosen.split}
     audit(session, user, "clip.requested", "clip", clip.id,
           {"moment": str(e.id), "streamer": st.username, "template": clip.template})
     session.commit()
@@ -266,7 +297,10 @@ def update_clip(clip_id: uuid.UUID, body: ClipUpdate, session: Session = Depends
         clip.template = body.template
     if body.subtitles_enabled is not None:
         clip.subtitles_enabled = body.subtitles_enabled
-    for option in ("crop_x", "fill"):
+    if "subtitle_y" in body.model_fields_set:
+        options = {k: v for k, v in (clip.template_options or {}).items() if k != "subtitle_y"}
+        clip.template_options = options if body.subtitle_y is None else {**options, "subtitle_y": body.subtitle_y}
+    for option in ("crop_x", "fill", "cam_corner", "cam_size", "split", "subtitle_style"):
         if getattr(body, option) is not None:
             clip.template_options = {**(clip.template_options or {}), option: getattr(body, option)}
     if body.subtitles is not None:
@@ -350,33 +384,41 @@ def preview_background(clip_id: uuid.UUID, request: Request, blur: int = Query(1
     return _preview(request, e, template, crop_x, blur, dim, at, fill)
 
 
-def _facecam_view(request: Request, session: Session, clip: Clip, st: Streamer, e: DetectedEvent,
+def _facecam_view(request: Request, session: Session, clip: Clip | None, st: Streamer, e: DetectedEvent,
                   detect_again: bool = False) -> dict:
-    """Which facecam box this clip uses: set in the clip, the streamer's default, or found automatically."""
-    options = dict(clip.template_options or {})
+    """Which facecam box this clip uses: set in the clip, the streamer's default, or found automatically.
+
+    Without a clip (a moment not clipped yet), a detection is not kept anywhere.
+    """
+    options = dict(clip.template_options or {}) if clip is not None else {}
     auto = options.get("facecam_auto")
     detection = {k: auto[k] for k in ("kind", "found", "total")} if auto else None
     view = {"streamer_default": st.facecam_box, "detection": detection}
     if not detect_again:
-        if options.get("facecam_source") == "clip":
-            return {**view, "box": options.get("facecam"), "source": "clip"}
-        if options.get("facecam_source") == "none":
-            return {**view, "box": None, "source": "none"}
-        if st.facecam_box:
-            return {**view, "box": st.facecam_box, "source": "streamer"}
+        box, source = chosen_box(options, st.facecam_box)
+        if source != "unknown":
+            return {**view, "box": box, "source": source}
     service = request.app.state.facecam
     footage = stored_file(request.app.state.settings.media_dir, e.footage_path)
-    if auto is None or detect_again:
-        if not service.available or footage is None:
-            return {**view, "box": None, "source": "unavailable"}
-        found = service.detect(footage)
-        auto = {"box": found.box.as_dict() if found.box else None, "kind": found.kind, "found": found.found,
-                "total": found.total}
+    if not service.available or footage is None:
+        return {**view, "box": None, "source": "unavailable"}
+    auto = detection_dict(service.detect(footage))
+    if clip is not None:
         options["facecam_auto"] = auto
         clip.template_options = options
         session.commit()
-        view["detection"] = {k: auto[k] for k in ("kind", "found", "total")}
+    view["detection"] = {k: auto[k] for k in ("kind", "found", "total")}
     return {**view, "box": auto["box"], "source": "auto"}
+
+
+@router.get("/moments/{moment_id}/facecam")
+def moment_facecam(moment_id: uuid.UUID, request: Request, session: Session = Depends(get_session)):
+    """The facecam box a clip of this moment would start with. Changes nothing."""
+    e = session.get(DetectedEvent, moment_id)
+    if e is None:
+        raise HTTPException(404, "Momento não encontrado")
+    clip = session.scalars(select(Clip).where(Clip.event_id == e.id)).first()
+    return _facecam_view(request, session, clip, session.get(Streamer, e.streamer_id), e)
 
 
 @router.get("/clips/{clip_id}/facecam")
@@ -431,6 +473,23 @@ def clip_source_frame(clip_id: uuid.UUID, request: Request, at: float = Query(20
     except RenderError as exc:
         raise HTTPException(503, "Não foi possível ler o vídeo") from exc
     return Response(image, media_type="image/jpeg", headers={"Cache-Control": "no-store"})
+
+
+class HighlightCue(BaseModel):
+    text: str = Field(max_length=500)
+    styles: list[WordStyle] = Field(default_factory=list, max_length=100)
+
+
+class HighlightRequest(BaseModel):
+    cues: list[HighlightCue] = Field(max_length=500)
+    color: WordColor = "yellow"
+
+
+@router.post("/clips/highlight-words")
+def suggest_highlights(body: HighlightRequest):
+    """Which words to highlight in these subtitles (the editor's draft). Saves nothing."""
+    cues = [{"text": c.text, "styles": [s.model_dump(exclude_none=True) for s in c.styles]} for c in body.cues]
+    return {"styles": highlight_words(cues, body.color)}
 
 
 @router.get("/clips/{clip_id}/video")

@@ -1,6 +1,7 @@
-import { Component, ElementRef, OnDestroy, effect, input, signal, viewChild } from '@angular/core';
-import { clipLayout } from './clip-formats';
-import { ClipTemplate } from './models';
+import { Component, ElementRef, OnDestroy, effect, input, output, signal, viewChild } from '@angular/core';
+import { CAM_BORDER, DEFAULT_CAM_SIZE, DEFAULT_CORNER, DEFAULT_SPLIT, Rect, camWindow, clipLayout, coverRect, drawClipText, splitHeights,
+  textPlaces } from './clip-formats';
+import { CamCorner, ClipTemplate, FacecamBox, SubtitleStyle, WordStyle } from './models';
 
 const WIDTH = 360; // a third of 1080: sharp enough, cheap to draw every frame
 const HEIGHT = 640;
@@ -17,6 +18,11 @@ const HEIGHT = 640;
       <video #source [src]="src()" [muted]="true" playsinline [loop]="!follow()" preload="auto" hidden
              (loadedmetadata)="ready($any($event.target))" (seeked)="draw()" (play)="playing.set(true); loop()"
              (pause)="playing.set(false)" (error)="failed.set(true)"></video>
+      @if (notes().length && !failed()) {
+        <ul class="live-preview-notes" role="status">
+          @for (n of notes(); track n) { <li>{{ n }}</li> }
+        </ul>
+      }
       @if (failed()) {
         <p class="live-preview-empty">Sem pré-visualização: o vídeo original já não existe.</p>
       } @else if (!follow()) {
@@ -35,6 +41,22 @@ export class LayoutPreview implements OnDestroy {
   fill = input(1);
   blur = input(12);
   dim = input(8);
+  /** Gameplay Focus: the facecam box in the original picture, its corner and width. */
+  cam = input<FacecamBox | null>(null);
+  camCorner = input<CamCorner>(DEFAULT_CORNER);
+  camSize = input(DEFAULT_CAM_SIZE);
+  /** Split Screen: share of the height for the facecam. */
+  split = input(DEFAULT_SPLIT);
+  /** Text drawn over the picture, to judge its place (approximate letters). */
+  title = input('');
+  subtitle = input('');
+  subtitleStyles = input<WordStyle[]>([]);
+  subtitleStyle = input<SubtitleStyle>('classic');
+  /** Height chosen for the subtitles (middle of the line, share of the height); null = automatic. */
+  subtitleY = input<number | null>(null);
+  /** Where the automatic subtitles are centred, as a share of the height (for a slider to start from). */
+  autoSubtitleY = output<number>();
+  private lastAuto = -1;
   /** Second of the original video to start at. */
   start = input(0);
   /** A player showing the same footage: the preview then plays, pauses and seeks with it, frame by frame. */
@@ -45,6 +67,8 @@ export class LayoutPreview implements OnDestroy {
   protected readonly height = HEIGHT;
   protected playing = signal(false);
   protected failed = signal(false);
+  /** Warnings about the result: camera enlarged too much, facecam repeated inside the game. */
+  protected notes = signal<string[]>([]);
   private canvas = viewChild.required<ElementRef<HTMLCanvasElement>>('canvas');
   private video = viewChild.required<ElementRef<HTMLVideoElement>>('source');
   private back = document.createElement('canvas');
@@ -53,7 +77,7 @@ export class LayoutPreview implements OnDestroy {
   constructor() {
     effect(() => {
       // redraw when any choice changes, also while paused
-      this.template(); this.cropX(); this.fill(); this.blur(); this.dim();
+      this.template(); this.cropX(); this.fill(); this.blur(); this.dim(); this.cam(); this.camCorner(); this.camSize(); this.split(); this.title(); this.subtitle(); this.subtitleY(); this.subtitleStyles(); this.subtitleStyle();
       this.draw();
     });
     effect(() => {
@@ -119,12 +143,63 @@ export class LayoutPreview implements OnDestroy {
     const sw = v.videoWidth;
     const sh = v.videoHeight;
     const k = WIDTH / 1080;
-    const layout = clipLayout(this.template(), sw, sh, this.cropX(), this.fill());
+    const cam = this.cam();
     ctx.fillStyle = '#000';
     ctx.fillRect(0, 0, WIDTH, HEIGHT);
+    if (this.template() === 'split' && cam) this.drawSplit(ctx, v, sw, sh, cam, k);
+    else this.drawPicture(ctx, v, sw, sh, cam, k);
+    const places = textPlaces(this.template(), sw, sh, this.fill(), this.split(), !!cam, this.subtitleY());
+    const auto = textPlaces(this.template(), sw, sh, this.fill(), this.split(), !!cam, null);
+    const autoY = Math.round(((auto.subtitleMiddle ?? auto.subtitleTop + 43) / 1920) * 100) / 100;
+    if (autoY !== this.lastAuto) {
+      this.lastAuto = autoY;
+      this.autoSubtitleY.emit(autoY);
+    }
+    drawClipText(ctx, places, { title: this.title(), subtitle: this.subtitle(), styles: this.subtitleStyles(), style: this.subtitleStyle() }, k);
+  }
+
+  private drawPicture(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, sw: number, sh: number,
+                      cam: FacecamBox | null, k: number): void {
+    const layout = clipLayout(this.template(), sw, sh, this.cropX(), this.fill());
     if (layout.background) this.drawBackground(ctx, v, sw, sh);
     const { source: s, target: t } = layout;
     ctx.drawImage(v, s.x, s.y, s.w, s.h, t.x * k, t.y * k, t.w * k, t.h * k);
+    if (this.template() !== 'gameplay' || !cam) {
+      this.setNotes([]);
+      return;
+    }
+    const win = camWindow(this.camCorner(), this.camSize(), cam, sw, sh, this.fill());
+    ctx.fillStyle = '#fff';
+    ctx.fillRect(win.x * k, win.y * k, (win.w + 2 * CAM_BORDER) * k, (win.h + 2 * CAM_BORDER) * k);
+    ctx.drawImage(v, cam.x * sw, cam.y * sh, cam.w * sw, cam.h * sh,
+                  (win.x + CAM_BORDER) * k, (win.y + CAM_BORDER) * k, win.w * k, win.h * k);
+    this.setNotes(this.warnings(win.w / (cam.w * sw), s, cam, sw, sh));
+  }
+
+  /** Same steps as `split_filter`: the facecam box covers the top, the game covers the rest. */
+  private drawSplit(ctx: CanvasRenderingContext2D, v: HTMLVideoElement, sw: number, sh: number,
+                    cam: FacecamBox, k: number): void {
+    const [top, bottom] = splitHeights(this.split());
+    const box = { x: cam.x * sw, y: cam.y * sh, w: cam.w * sw, h: cam.h * sh };
+    const c = coverRect(box, 1080, top);
+    ctx.drawImage(v, c.x, c.y, c.w, c.h, 0, 0, WIDTH, top * k);
+    const g = coverRect({ x: 0, y: 0, w: sw, h: sh }, 1080, bottom, this.cropX());
+    ctx.drawImage(v, g.x, g.y, g.w, g.h, 0, top * k, WIDTH, bottom * k);
+    this.setNotes(this.warnings(1080 / c.w, g, cam, sw, sh));
+  }
+
+  private warnings(zoom: number, shown: Rect, cam: FacecamBox, sw: number, sh: number): string[] {
+    const out: string[] = [];
+    if (zoom > 3.5) out.push(`Câmara ampliada ${zoom.toFixed(1).replace('.', ',')}×: pode ficar desfocada.`);
+    const box = { x: cam.x * sw, y: cam.y * sh, w: cam.w * sw, h: cam.h * sh };
+    const ow = Math.max(0, Math.min(box.x + box.w, shown.x + shown.w) - Math.max(box.x, shown.x));
+    const oh = Math.max(0, Math.min(box.y + box.h, shown.y + shown.h) - Math.max(box.y, shown.y));
+    if (ow * oh > 0.5 * box.w * box.h) out.push('A facecam original também aparece no jogo: muda a parte da imagem.');
+    return out;
+  }
+
+  private setNotes(notes: string[]): void {
+    if (notes.join('|') !== this.notes().join('|')) this.notes.set(notes);
   }
 
   /** Like ffmpeg: fill a quarter-size frame, blur it there, scale it up and darken it. */

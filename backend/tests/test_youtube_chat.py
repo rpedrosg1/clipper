@@ -67,8 +67,8 @@ def reader(session_factory, tmp_path, fake, **kw):
 
 def test_classify_counts_text_reactions_and_ignores_moderation_events():
     assert classify_youtube({"type": "textMessageEvent", "displayMessage": "ahahaha 😂 :yt-cat:"}) == {
-        "m": 1, "e": 2, "l": 1}
-    assert classify_youtube({"type": "superChatEvent", "displayMessage": "boa"}) == {"m": 1, "e": 0, "l": 0}
+        "m": 1, "e": 2, "l": 1, "c": 0, "s": 0}
+    assert classify_youtube({"type": "superChatEvent", "displayMessage": "boa"}) == {"m": 1, "e": 0, "l": 0, "c": 0, "s": 0}
     assert classify_youtube({"type": "userBannedEvent", "displayMessage": "x"}) is None
 
 
@@ -81,8 +81,8 @@ def test_messages_are_counted_at_the_second_they_were_written(session_factory, t
                    msg(T0 + timedelta(seconds=10), "kkkk"), msg(T0 + timedelta(seconds=20))]]
     run(r.tick(T0 + timedelta(seconds=30)))
     rows = ChatStore(tmp_path / "chat").read(sid, T0, T0 + timedelta(seconds=60))
-    assert rows[T0 + timedelta(seconds=10)] == {"m": 2, "e": 0, "l": 1}
-    assert rows[T0 + timedelta(seconds=11)] == {"m": 0, "e": 0, "l": 0}
+    assert {k: rows[T0 + timedelta(seconds=10)][k] for k in "mel"} == {"m": 2, "e": 0, "l": 1}
+    assert {k: rows[T0 + timedelta(seconds=11)][k] for k in "mel"} == {"m": 0, "e": 0, "l": 0}
     assert max(rows) == T0 + timedelta(seconds=24)  # the last seconds may still receive messages
     call = fake.chat_calls()[-1]
     assert call.url.params["part"] == "snippet" and "secret-key" not in str(call.url)
@@ -191,6 +191,6 @@ def test_no_message_text_or_author_is_stored(session_factory, tmp_path):
     fake.pages = [[msg(T0 + timedelta(seconds=1), "segredo do chat")]]
     run(r.tick(T0 + timedelta(seconds=30)))
     stored = "".join(p.read_text() for p in (tmp_path / "chat" / sid).glob("*"))
-    assert stored and "segredo" not in stored and all(set(json.loads(l)) == {"t", "m", "e", "l"} for l in stored.splitlines())
+    assert stored and "segredo" not in stored and all(set(json.loads(l)) == {"t", "m", "e", "l", "c", "s", "u", "r"} for l in stored.splitlines())
     with session_factory() as s:
         assert s.scalars(select(Streamer)).one().username == "luis"

@@ -7,7 +7,7 @@ import { PLATFORM_LABEL, errorMessage } from '../util';
   selector: 'app-integrations',
   template: `
     <h1>Integrações</h1>
-    <p class="sub">O que cada plataforma já consegue fazer. Funcionalidades por implementar aparecem como indisponíveis em vez de fingirem funcionar.</p>
+    <p class="sub">O que cada plataforma já consegue fazer.</p>
 
     @if (error()) {
       <div class="banner" role="alert">{{ error() }}</div>
@@ -51,7 +51,7 @@ import { PLATFORM_LABEL, errorMessage } from '../util';
         <div class="banner info">Configura primeiro <code>TWITCH_CLIENT_ID</code> e <code>TWITCH_CLIENT_SECRET</code> no <code>.env</code>.</div>
       } @else if (c.connected) {
         <p><span class="who"><span class="tally ok"></span>Ligado como <b>{{ c.login }}</b></span></p>
-        <button class="btn small danger" type="button" (click)="disconnectChat()">Desligar</button>
+        <button class="btn small quiet" type="button" (click)="disconnectChat()">Desligar</button>
       } @else if (device(); as dv) {
         <div class="banner info" role="status">
           Abre <a [href]="dv.verification_uri" target="_blank" rel="noopener noreferrer">twitch.tv/activate</a>

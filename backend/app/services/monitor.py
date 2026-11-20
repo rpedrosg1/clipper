@@ -116,6 +116,8 @@ class Monitor:
         ).first()
 
     async def _apply(self, s: Session, st: Streamer, status: LiveStatus, now: datetime) -> None:
+        if status.user_id and not st.platform_user_id:
+            st.platform_user_id = status.user_id  # needed later, e.g. for the clips viewers make
         if status.is_live:
             self._streak[st.id] = 0
             st.last_live_at = now

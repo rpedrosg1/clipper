@@ -122,6 +122,18 @@ def prune(root: Path, keep_seconds: int, max_total_bytes: int, now: datetime,
     return freed
 
 
+def footage_seconds(path: Path, ffprobe: str = "ffprobe") -> float:
+    """How many seconds of video a file really has (0 when it is empty or unreadable)."""
+    try:
+        proc = subprocess.run(
+            [ffprobe, "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", str(path)],
+            capture_output=True, text=True, timeout=60,
+        )
+        return float(proc.stdout.strip())
+    except (OSError, ValueError, subprocess.SubprocessError):
+        return 0.0
+
+
 def extract_window(
     directory: Path, start: datetime, end: datetime, out: Path, ffmpeg: str = "ffmpeg"
 ) -> tuple[datetime, datetime]:

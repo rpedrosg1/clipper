@@ -1,5 +1,5 @@
 import shutil
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
@@ -9,6 +9,7 @@ from sqlalchemy.orm import Session
 
 from app.deps import audit, get_session
 from app.models import ACTIVE_RECORDING, Clip, ClipStatus, Livestream, Recording, Streamer, SystemConfiguration, utcnow
+from app.detection.worker import SKIPPED_KEY
 from app.platforms.simulated import PLATFORM_KEY
 from app.security import CurrentUser
 from app.chat.worker import HEARTBEAT_KEY as CHAT_HEARTBEAT_KEY
@@ -63,6 +64,11 @@ def overview(session: Session = Depends(get_session)):
     }
 
 
+def _shown(settings, platform: str) -> bool:
+    """The simulated platform is a development tool: hidden unless simulation is on."""
+    return platform != "simulated" or settings.simulation_enabled
+
+
 @router.get("/system/integrations")
 def integrations(request: Request):
     adapters = request.app.state.adapters
@@ -81,6 +87,7 @@ def integrations(request: Request):
                 "chat_connected": chat_connected if name == "twitch" and a.capabilities.chat else None,
             }
             for name, a in adapters.items()
+            if _shown(request.app.state.settings, name)
         ],
         "discord": {"configured": request.app.state.notifier.enabled,
                     "channels": getattr(request.app.state.notifier, "channels", {})},
@@ -131,7 +138,8 @@ async def health(request: Request, session: Session = Depends(get_session)):
             running=age < settings.monitor_interval_seconds * 3,
             last_tick_at=heartbeat.value["last_tick_at"],
             seconds_since_tick=int(age),
-            platforms=heartbeat.value.get("platforms", {}),
+            platforms={name: p for name, p in (heartbeat.value.get("platforms") or {}).items()
+                       if _shown(settings, name)},
         )
 
     recorder = {"running": False, "last_tick_at": None, "active": 0, "buffer_bytes": 0,
@@ -218,8 +226,19 @@ def alerts(request: Request, session: Session = Depends(get_session)):
         add("monitor_stopped", "error", "O monitor não está a correr: deixas de saber quem entra em direto.", "/saude")
     elif monitor:
         for name, p in (monitor.value.get("platforms") or {}).items():
-            if p.get("status") == "error":
+            if p.get("status") == "error" and _shown(settings, name):
                 add("platform_error", "warning", f"{name}: {p.get('last_error') or 'erro na verificação'}", "/saude")
+
+    skipped = session.get(SystemConfiguration, SKIPPED_KEY)
+    day_ago = datetime.now(timezone.utc) - timedelta(hours=24)
+    recent = [x for x in ((skipped.value or {}).get("recent", []) if skipped else [])
+              if datetime.fromisoformat(x["at"]) >= day_ago]
+    if recent:
+        names = ", ".join(dict.fromkeys(x["streamer"] for x in recent))
+        n = len(recent)
+        add("moments_skipped", "warning",
+            f"{n} {'momento descartado' if n == 1 else 'momentos descartados'} nas últimas 24 h por falta de vídeo "
+            f"(gravação falhou ou cortou): {names}.", "/saude")
 
     pause = load_pause(session)
     if pause["paused"]:

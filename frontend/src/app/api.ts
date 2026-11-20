@@ -4,27 +4,32 @@ import { firstValueFrom } from 'rxjs';
 import { ClipFormat } from './clip-formats';
 import {
   AuditEntry,
+  Clip,
+  ClipCue,
+  DetectionEval,
+  DetectionSettings,
+  FacecamBox,
+  FacecamView,
   Health,
   Integrations,
   Livestream,
-  Overview,
-  Permission,
-  Platform,
-  Streamer,
-  Topic,
-  TopicCategory,
-  DetectionSettings,
-  Clip,
-  ClipCue,
-  FacecamBox,
-  FacecamView,
   Moment,
   MomentCategory,
   MomentsSummary,
+  Overview,
+  Permission,
+  Platform,
+  RatingReason,
+  Streamer,
+  SubtitleStyle,
   SystemAlert,
+  Topic,
+  TopicCategory,
   TwitchChatPoll,
   TwitchChatStart,
   TwitchChatStatus,
+  WordColor,
+  WordStyle,
 } from './models';
 
 export interface StreamerPatch {
@@ -70,8 +75,11 @@ export class Api {
     return firstValueFrom(this.http.get<Moment[]>(`/api/moments?${q}`));
   };
 
-  rateMoment = (id: string, rating: 'good' | 'bad' | null) =>
-    firstValueFrom(this.http.patch<Moment>(`/api/moments/${id}`, { rating }));
+  rateMoment = (id: string, rating: 'good' | 'bad' | null, reason: string | null = null) =>
+    firstValueFrom(this.http.patch<Moment>(`/api/moments/${id}`, { rating, reason }));
+  ratingReasons = () => firstValueFrom(this.http.get<RatingReason[]>('/api/moments/rating-reasons'));
+  evaluateDetection = (body: DetectionSettings) =>
+    firstValueFrom(this.http.post<DetectionEval>('/api/settings/detection/evaluate', body));
   momentCategories = () => firstValueFrom(this.http.get<MomentCategory[]>('/api/moments/categories'));
   momentsSummary = () => firstValueFrom(this.http.get<MomentsSummary>('/api/moments/summary'));
 
@@ -88,8 +96,11 @@ export class Api {
   };
   reviewClip = (id: string, status: 'READY_FOR_REVIEW' | 'APPROVED' | 'REJECTED') =>
     firstValueFrom(this.http.patch<Clip>(`/api/clips/${id}`, { status }));
-  saveClipTexts = (id: string, texts: { title: string; caption: string; hashtags: string; background_blur: number; background_dim: number; subtitles?: ClipCue[] } & ClipFormat) =>
+  saveClipTexts = (id: string, texts: { title: string; caption: string; hashtags: string; background_blur: number; background_dim: number; subtitles?: ClipCue[]; subtitle_y: number | null; subtitle_style: SubtitleStyle } & ClipFormat) =>
     firstValueFrom(this.http.patch<Clip>(`/api/clips/${id}`, texts));
+  highlightWords = (cues: { text: string; styles?: WordStyle[] }[], color: WordColor) =>
+    firstValueFrom(this.http.post<{ styles: WordStyle[][] }>('/api/clips/highlight-words', { cues, color }));
+  momentFacecam = (id: string) => firstValueFrom(this.http.get<FacecamView>(`/api/moments/${id}/facecam`));
   clipFacecam = (id: string) => firstValueFrom(this.http.get<FacecamView>(`/api/clips/${id}/facecam`));
   detectClipFacecam = (id: string) => firstValueFrom(this.http.post<FacecamView>(`/api/clips/${id}/facecam/detect`, {}));
   setClipFacecam = (id: string, box: FacecamBox | null) =>

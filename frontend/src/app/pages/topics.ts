@@ -21,11 +21,7 @@ const DEBOUNCE_MS = 250; // wait for a pause in typing: Twitch rate-limits reque
   imports: [RouterLink],
   template: `
     <h1>Temas e jogos</h1>
-    <p class="sub">
-      Segue um jogo ou categoria da Twitch (ex.: GTA) e vê quem tem mais espectadores nesse momento.
-      Atualiza sozinho a cada 5 minutos. Para cada streamer do top podes <b>monitorizar</b> (avisa quando entra em direto)
-      ou <b>monitorizar e gravar</b> (pede-te para confirmares que tens permissão).
-    </p>
+    <p class="sub">Segue um jogo da Twitch e vê quem tem mais espectadores agora (atualiza a cada 5 minutos).</p>
 
     @if (error()) {
       <div class="banner" role="alert">{{ error() }}</div>
@@ -120,7 +116,7 @@ const DEBOUNCE_MS = 250; // wait for a pause in typing: Twitch rate-limits reque
               @for (l of languages; track l.label) { <option [value]="l.code ?? ''" [selected]="l.code === t.language">{{ l.label }}</option> }
             </select>
             <button class="btn small" type="button" (click)="refresh(t)">Atualizar</button>
-            <button class="btn small danger" type="button" (click)="remove(t)">Deixar de seguir</button>
+            <button class="btn small quiet" type="button" (click)="remove(t)">Deixar de seguir</button>
           </div>
         </header>
         <div class="scroll">
@@ -138,15 +134,15 @@ const DEBOUNCE_MS = 250; // wait for a pause in typing: Twitch rate-limits reque
                   </td>
                   <td style="white-space:nowrap"><span aria-hidden="true">👁</span>&nbsp;<b>{{ viewers(e.viewers) }}</b> a ver</td>
                   <td class="muted" style="max-width:28rem">{{ e.title }}</td>
-                  <td style="white-space:nowrap">
+                  <td class="row-actions">
                     @if (e.streamer; as st) {
                       <a routerLink="/streamers" class="pill on">{{ st.recording_enabled ? '● A gravar' : 'Monitorizado' }}</a>
                       @if (!st.recording_enabled) {
                         <button class="btn small" type="button" (click)="followEntry(t, e, true)">Gravar também</button>
                       }
                     } @else {
-                      <button class="btn small" type="button" [disabled]="busy()" (click)="followEntry(t, e, false)">Monitorizar</button>
-                      <button class="btn small primary" type="button" [disabled]="busy()" (click)="followEntry(t, e, true)">Monitorizar e gravar</button>
+                      <button class="btn small" type="button" [disabled]="busy()" title="Avisa quando entra em direto" (click)="followEntry(t, e, false)">Monitorizar</button>
+                      <button class="btn small primary" type="button" [disabled]="busy()" title="Avisa e grava; pede-te para confirmares que tens permissão" (click)="followEntry(t, e, true)">Monitorizar e gravar</button>
                     }
                   </td>
                 </tr>

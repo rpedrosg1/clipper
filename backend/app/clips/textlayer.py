@@ -23,6 +23,25 @@ EMOJI_FONT_SIZE = 109  # the only size of Noto Color Emoji's bitmaps
 LINE_HEIGHT = 1.2
 
 
+@dataclass(frozen=True)
+class SubtitleLook:
+    color: str = WHITE  # words without a colour of their own
+    bold: bool = False
+    upper: bool = False
+    stroke: float = 1.0  # outline thickness, relative to the classic one
+    box: bool = False  # dark box behind each line instead of an outline
+
+
+SUBTITLE_STYLES = {
+    "classic": SubtitleLook(),
+    "bold": SubtitleLook(bold=True, upper=True, stroke=1.6),
+    "yellow": SubtitleLook(color=COLORS["yellow"], bold=True, stroke=1.3),
+    "box": SubtitleLook(box=True, stroke=0),
+}
+BOX_COLOR = (0, 0, 0, 190)
+BOX_PADDING = (22, 10)  # px left/right, top/bottom
+
+
 def _first_file(*paths: str) -> str:
     return next((p for p in paths if Path(p).is_file()), paths[0])
 
@@ -128,9 +147,10 @@ def _height(lines, size: int) -> int:
     return round(sum(_line_size(line, size) * LINE_HEIGHT for line in lines))
 
 
-def _draw_lines(image: Image.Image, lines, size: int, top: int, fonts: Fonts, bold: bool) -> None:
+def _draw_lines(image: Image.Image, lines, size: int, top: int, fonts: Fonts, bold: bool,
+                look: SubtitleLook = SubtitleLook()) -> None:
     draw = ImageDraw.Draw(image)
-    stroke = max(3, round(size / 12))
+    stroke = round(max(3, round(size / 12)) * look.stroke)
     space = _font(fonts.regular, size).getlength(" ")
     y = float(top)
     for line in lines:
@@ -138,6 +158,13 @@ def _draw_lines(image: Image.Image, lines, size: int, top: int, fonts: Fonts, bo
         baseline = round(y + tallest)
         total = sum(_word_width(w, size, fonts, bold) for w in line) + space * (len(line) - 1)
         x = (image.width - total) / 2
+        if look.box:
+            px, py = BOX_PADDING
+            box = (round(x - px), round(y - py + tallest * 0.12), round(x + total + px), round(y + tallest * 1.12 + py))
+            layer = Image.new("RGBA", image.size, (0, 0, 0, 0))
+            ImageDraw.Draw(layer).rounded_rectangle(box, radius=14, fill=BOX_COLOR)
+            image.alpha_composite(layer)
+            draw = ImageDraw.Draw(image)
         for word in line:
             for run in word:
                 if run.emoji:
@@ -146,20 +173,26 @@ def _draw_lines(image: Image.Image, lines, size: int, top: int, fonts: Fonts, bo
                         image.alpha_composite(glyph, (round(x), max(0, baseline - round(glyph.height * 0.9))))
                 else:
                     draw.text((x, baseline), run.text, font=_run_font(run, size, fonts, bold), anchor="ls",
-                              fill=COLORS.get(run.color, WHITE), stroke_width=stroke, stroke_fill=OUTLINE)
+                              fill=COLORS.get(run.color, look.color), stroke_width=stroke, stroke_fill=OUTLINE)
                 x += _run_width(run, size, fonts, bold)
             x += space
         y += tallest * LINE_HEIGHT
 
 
-def draw_subtitle(image: Image.Image, cue: Cue, top: int, fonts: Fonts) -> None:
-    words = split_runs(cue.text, cue.styles)
+def draw_subtitle(image: Image.Image, cue: Cue, top: int, fonts: Fonts, middle: int | None = None,
+                  style: str = "classic") -> None:
+    """From `top` down, or centred on `middle` when given, in one of SUBTITLE_STYLES."""
+    look = SUBTITLE_STYLES.get(style, SUBTITLE_STYLES["classic"])
+    words = split_runs(cue.text.upper() if look.upper else cue.text, cue.styles)
     if not words:
         return
     size = SUBTITLE_SIZE  # on one line whenever it fits, in smaller letters if needed
-    while size > MIN_SUBTITLE_SIZE and len(_lines(words, size, fonts, False, TEXT_WIDTH)) > 1:
+    while size > MIN_SUBTITLE_SIZE and len(_lines(words, size, fonts, look.bold, TEXT_WIDTH)) > 1:
         size -= 2
-    _draw_lines(image, _lines(words, size, fonts, False, TEXT_WIDTH), size, top, fonts, False)
+    lines = _lines(words, size, fonts, look.bold, TEXT_WIDTH)
+    if middle is not None:
+        top = max(0, min(image.height - _height(lines, size), middle - _height(lines, size) // 2))
+    _draw_lines(image, lines, size, top, fonts, look.bold, look)
 
 
 def draw_title(image: Image.Image, title: str, bottom: int, fonts: Fonts) -> None:
@@ -173,7 +206,8 @@ def draw_title(image: Image.Image, title: str, bottom: int, fonts: Fonts) -> Non
 
 
 def build_text_layer(cues: list[Cue], title: str | None, top: int, title_y: int, duration: float, folder: Path,
-                     fonts: Fonts, width: int = 1080, height: int = 1920) -> Path:
+                     fonts: Fonts, width: int = 1080, height: int = 1920, subtitle_middle: int | None = None,
+                     subtitle_style: str = "classic") -> Path:
     """One image per stretch of the clip, listed for ffmpeg's concat reader. Returns the list."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
@@ -190,7 +224,7 @@ def build_text_layer(cues: list[Cue], title: str | None, top: int, title_y: int,
         last = "base.png" if index is None else f"cue{index}.png"
         if index is not None and not (folder / last).exists():
             image = base.copy()
-            draw_subtitle(image, cues[index], top, fonts)
+            draw_subtitle(image, cues[index], top, fonts, subtitle_middle, subtitle_style)
             image.save(folder / last, compress_level=1)
         entries += [f"file '{last}'", f"duration {end - start:.3f}"]
     listing = folder / "layer.txt"

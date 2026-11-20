@@ -38,6 +38,7 @@ log = logging.getLogger("clipper.twitch")
 TOKEN_URL = "https://id.twitch.tv/oauth2/token"
 STREAMS_URL = "https://api.twitch.tv/helix/streams"
 SEARCH_CATEGORIES_URL = "https://api.twitch.tv/helix/search/categories"
+CLIPS_URL = "https://api.twitch.tv/helix/clips"
 TOP_GAMES_URL = "https://api.twitch.tv/helix/games/top"
 BOX_ART_SIZE = ("144", "192")
 BATCH = 100  # documented maximum of user_login / user_id values per request
@@ -190,6 +191,21 @@ class TwitchAdapter:
         """Most watched categories right now, most popular first (Twitch's order)."""
         return self._categories(await self._helix_get(TOP_GAMES_URL, [("first", str(max(1, min(first, 100))))]))
 
+    async def clips(self, broadcaster_id: str, started_at: datetime, ended_at: datetime) -> list[dict]:
+        """Clips of a channel in a time window (Get Clips, app token, max 100 per page): only when and how seen."""
+        minute = "%Y-%m-%dT%H:%M:00Z"  # the API truncates to the minute
+        params = [("broadcaster_id", broadcaster_id), ("first", "100"),
+                  ("started_at", started_at.astimezone(timezone.utc).strftime(minute)),
+                  ("ended_at", ended_at.astimezone(timezone.utc).strftime(minute))]
+        out = []
+        for c in await self._helix_get(CLIPS_URL, params):
+            try:
+                at = datetime.fromisoformat(c["created_at"].replace("Z", "+00:00"))
+            except (KeyError, ValueError):
+                continue
+            out.append({"created_at": at, "views": int(c.get("view_count") or 0)})
+        return out
+
     async def search_categories(self, query: str, first: int = 10) -> list[dict]:
         data = await self._helix_get(SEARCH_CATEGORIES_URL, [("query", query.strip()[:100]), ("first", str(first))])
         found = self._categories(data)
@@ -229,4 +245,5 @@ class TwitchAdapter:
             viewers=s.get("viewer_count"),
             category_id=s.get("game_id") or None,  # empty string when the channel has no category
             category_name=s.get("game_name") or None,
+            user_id=s.get("user_id") or None,
         )

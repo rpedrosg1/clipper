@@ -3,9 +3,9 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { Api } from '../api';
 import { Events } from '../events';
-import { CLIP_TEMPLATES, templateLabel, visibleWidth } from '../clip-formats';
+import { CAM_CORNERS, CLIP_TEMPLATES, SUBTITLE_LOOKS, templateLabel, usesCam, usesFill, visibleWidth } from '../clip-formats';
 import { LayoutPreview } from '../layout-preview';
-import { Clip, ClipCue, ClipStatus, ClipTemplate, FacecamBox, FacecamView, Streamer, WordColor, WordStyle } from '../models';
+import { CamCorner, Clip, ClipCue, SubtitleStyle, ClipStatus, ClipTemplate, FacecamBox, FacecamView, Streamer, WordColor, WordStyle } from '../models';
 import { CLIP_STATUS_LABEL, PLATFORM_LABEL, errorMessage, formatBytes, formatDateTime, formatRelative } from '../util';
 
 const NEW_CUE_SECONDS = 2;
@@ -31,10 +31,7 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
   imports: [RouterLink, LayoutPreview],
   template: `
     <h1>Clips</h1>
-    <p class="sub">
-      Vídeos verticais 1080×1920 gerados a partir dos momentos que marcaste como bons. Aprovar um clip só o marca como
-      aprovado: nada é publicado.
-    </p>
+    <p class="sub">Vídeos verticais dos momentos 👍. Aprovar não publica nada.</p>
 
     @if (error()) {
       <div class="banner" role="alert">{{ error() }}</div>
@@ -213,7 +210,18 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
 
             <div class="cue-head">
               <h3>Legendas <small>{{ cues().length }}</small></h3>
-              <button class="btn small" type="button" (click)="addCue(c, video)">Adicionar no tempo atual</button>
+              <div class="cue-head-actions">
+                <button class="btn small" type="button" [disabled]="!cues().length || highlighting()"
+                        title="Pinta 1 ou 2 palavras fortes por legenda. Não mexe nas que já coloriste."
+                        (click)="highlight()">Destacar palavras</button>
+                <button class="btn small" type="button" (click)="addCue(c, video)">Adicionar no tempo atual</button>
+              </div>
+            </div>
+            <div class="sub-styles" role="radiogroup" aria-label="Estilo das legendas">
+              @for (look of subLooks; track look.id) {
+                <button type="button" role="radio" [attr.aria-checked]="subStyle() === look.id" [class.on]="subStyle() === look.id"
+                        [class]="'sub-style sub-style-' + look.id" (click)="subStyle.set(look.id); saved.set(false)"><span>{{ look.label }}</span></button>
+              }
             </div>
             <div class="cue-list" role="list">
               @for (cue of cues(); track cue.key) {
@@ -288,15 +296,63 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
             </div>
 
             <details class="studio-more" (toggle)="toggleBackground($event, c, video)">
-              <summary>{{ template() === 'classic' ? 'Fundo desfocado' : 'Tamanho e parte da imagem' }}</summary>
+              <summary>{{ template() === 'classic' ? 'Fundo desfocado' : template() === 'gameplay' ? 'Imagem e janela da facecam' : template() === 'split' ? 'Divisão e parte do jogo' : 'Tamanho e parte da imagem' }}</summary>
               <div class="bg-tune">
                 @if (previewAt(); as at) {
                   <app-layout-preview class="bg-preview" [src]="'/api/moments/' + c.event_id + '/footage'" [template]="template()"
                                       [cropX]="cropX()" [fill]="fill()" [blur]="blur()" [dim]="dim()" [start]="at.t" [follow]="video"
+                                      [cam]="usesCam(template()) ? camBox() : null" [camCorner]="camCorner()" [camSize]="camSize()" [split]="split()"
+                                      [title]="title()" [subtitle]="subtitlesOn() ? previewCue().text : ''" [subtitleStyles]="previewCue().styles ?? []"
+                                      [subtitleStyle]="subStyle()" [subtitleY]="subtitleY()"
+                                      (autoSubtitleY)="autoSubY.set($event)"
                                       label="Pré-visualização do clip com estas escolhas" />
                 }
                 <div class="bg-controls">
-                  @if (template() === 'fullscreen') {
+                  @if (subtitlesOn()) {
+                    <div class="field">
+                      <span>Altura das legendas
+                        <small>{{ subtitleY() === null ? 'automática' : pct(subtitleY()!) + ' da altura' }}</small></span>
+                      <input type="range" min="0.1" max="0.9" step="0.01" [value]="subtitleY() ?? autoSubY()"
+                             aria-label="Altura das legendas no vídeo"
+                             (input)="subtitleY.set(+$any($event.target).value); saved.set(false)" />
+                      @if (subtitleY() !== null) {
+                        <button class="link-btn" type="button" (click)="subtitleY.set(null); saved.set(false)">Voltar à automática</button>
+                      }
+                    </div>
+                  }
+                  @if (usesCam(template()) && cam() && !camBox()) {
+                    <p class="cam-missing" role="status">Este clip não tem facecam marcada: sai como Full Screen.
+                      Abre <b>Facecam</b> em baixo para desenhar o retângulo.</p>
+                  }
+                  @if (template() === 'split') {
+                    <label class="field">
+                      <span>Altura da facecam <small>{{ pct(split()) }} em cima, {{ pct(1 - split()) }} para o jogo</small></span>
+                      <input type="range" min="0.25" max="0.5" step="0.01" [value]="split()"
+                             (input)="split.set(+$any($event.target).value); saved.set(false)" />
+                    </label>
+                    <label class="field">
+                      <span>Parte do jogo <small>da esquerda para a direita</small></span>
+                      <input type="range" min="0" max="1" step="0.01" [value]="cropX()"
+                             (input)="cropX.set(+$any($event.target).value); saved.set(false)" />
+                    </label>
+                  }
+                  @if (template() === 'gameplay') {
+                    <div class="field">
+                      <span>Canto da facecam</span>
+                      <div class="corner-picks" role="radiogroup" aria-label="Canto da janela da facecam">
+                        @for (k of camCorners; track k.id) {
+                          <button type="button" role="radio" [attr.aria-checked]="camCorner() === k.id" [class.on]="camCorner() === k.id"
+                                  [attr.aria-label]="k.label" [attr.title]="k.label" (click)="camCorner.set(k.id); saved.set(false)">{{ k.arrow }}</button>
+                        }
+                      </div>
+                    </div>
+                    <label class="field">
+                      <span>Tamanho da facecam <small>{{ pct(camSize()) }} da largura</small></span>
+                      <input type="range" min="0.2" max="0.5" step="0.01" [value]="camSize()"
+                             (input)="camSize.set(+$any($event.target).value); saved.set(false)" />
+                    </label>
+                  }
+                  @if (usesFill(template())) {
                     <label class="field">
                       <span>Tamanho da imagem <small>mostra {{ shown(fill()) }}% da largura</small></span>
                       <input type="range" min="0" max="1" step="0.05" [value]="fill()"
@@ -308,7 +364,7 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
                              (input)="cropX.set(+$any($event.target).value); saved.set(false)" />
                     </label>
                   }
-                  @if (template() === 'classic' || fill() < 1) {
+                  @if (template() === 'classic' || (usesFill(template()) && fill() < 1)) {
                   <label class="field">
                     <span>Desfoque <small>{{ blur() }}</small></span>
                     <input type="range" min="4" max="40" step="1" [value]="blur()"
@@ -321,7 +377,7 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
                   </label>
                   <button class="link-btn" type="button" (click)="resetBackground()">Repor valores iniciais</button>
                   }
-                  <p class="muted">A pré-visualização segue o vídeo grande (pausa, avança e recua com ele), sem título nem legendas. O clip muda quando o gerares de novo.</p>
+                  <p class="muted">A pré-visualização segue o vídeo grande (pausa, avança e recua com ele). As letras do título e das legendas são aproximadas. O clip muda quando o gerares de novo.</p>
                 </div>
               </div>
             </details>
@@ -363,8 +419,8 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
                     } @else {
                       <button class="btn small" type="button" (click)="drawCam()">Desenhar o retângulo</button>
                     }
-                    <button class="link-btn" type="button" (click)="detectCam(c)">Detetar de novo</button>
-                    <button class="link-btn" type="button" (click)="newFrame(c, video)">Usar a imagem atual do vídeo</button>
+                    <button class="btn small" type="button" (click)="detectCam(c)">Detetar de novo</button>
+                    <button class="btn small" type="button" title="Procura a facecam na imagem que está agora no vídeo" (click)="newFrame(c, video)">Usar imagem atual</button>
                   </div>
                   <p class="muted cam-note">Os formatos com facecam (Gameplay Focus e Split Screen) vão usar este corte.</p>
                 </div>
@@ -466,6 +522,25 @@ export class ClipsPage implements OnInit {
   protected subtitlesOn = signal(true);
   protected cropX = signal(0.5);
   protected fill = signal(1);
+  protected camCorner = signal<CamCorner>('top-right');
+  protected camSize = signal(0.35);
+  protected split = signal(0.35);
+  protected subStyle = signal<SubtitleStyle>('classic');
+  protected readonly subLooks = SUBTITLE_LOOKS;
+  protected highlighting = signal(false);
+  /** Chosen height of the subtitles (middle, share of the height); null = automatic. */
+  protected subtitleY = signal<number | null>(null);
+  protected autoSubY = signal(0.75);
+  /** Text shown in the preview: the subtitle being said, else the next one, so its place can be judged. */
+  protected previewCue = computed(() => {
+    const t = this.videoTime();
+    const cues = this.cues().filter((c) => c.text.trim());
+    return cues.find((c) => c.start <= t && t < c.end) ?? cues.find((c) => c.start > t) ?? cues.at(-1)
+      ?? { start: 0, end: 0, text: 'Legenda de exemplo', styles: [] };
+  });
+  protected usesCam = usesCam;
+  protected readonly camCorners = CAM_CORNERS;
+  protected usesFill = usesFill;
   protected shown = visibleWidth;
   protected blur = signal(DEFAULT_BLUR);
   protected dim = signal(DEFAULT_DIM);
@@ -493,6 +568,11 @@ export class ClipsPage implements OnInit {
       this.subtitlesOn() !== c.subtitles_enabled ||
       this.cropX() !== c.crop_x ||
       this.fill() !== c.fill ||
+      this.camCorner() !== c.cam_corner ||
+      this.camSize() !== c.cam_size ||
+      this.split() !== c.split ||
+      this.subtitleY() !== c.subtitle_y ||
+      this.subStyle() !== c.subtitle_style ||
       this.blur() !== c.background_blur ||
       this.dim() !== c.background_dim ||
       plain(this.cues()) !== plain(c.subtitles ?? [])
@@ -587,6 +667,11 @@ export class ClipsPage implements OnInit {
         subtitles_enabled: this.subtitlesOn(),
         crop_x: this.cropX(),
         fill: this.fill(),
+        cam_corner: this.camCorner(),
+        cam_size: this.camSize(),
+        split: this.split(),
+        subtitle_y: this.subtitleY(),
+        subtitle_style: this.subStyle(),
         background_blur: this.blur(),
         background_dim: this.dim(),
         ...(c.subtitles || this.cues().length
@@ -611,6 +696,7 @@ export class ClipsPage implements OnInit {
 
   async saveAndRender(c: Clip): Promise<void> {
     if (!(await this.store(c))) return;
+    if (this.camChanged()) await this.saveCam(c); // the box being adjusted is the one the clip uses
     this.saved.set(false);
     await this.again(c);
   }
@@ -637,6 +723,21 @@ export class ClipsPage implements OnInit {
     this.cuesTouched = true;
     this.saved.set(false);
     this.cues.set(cues);
+  }
+
+  /** Suggested highlights for the draft; the words stay editable one by one. */
+  async highlight(): Promise<void> {
+    this.highlighting.set(true);
+    try {
+      const color = this.subStyle() === 'yellow' ? 'green' : 'yellow'; // visible against the style's own colour
+      const { styles } = await this.api.highlightWords(this.cues().map(({ text, styles }) => ({ text, styles: styles ?? [] })), color);
+      this.changed(this.cues().map((cue, i) => ({ ...cue, styles: styles[i] ?? cue.styles })));
+      this.error.set(null);
+    } catch (e) {
+      this.error.set(errorMessage(e));
+    } finally {
+      this.highlighting.set(false);
+    }
   }
 
   editCue(key: number, change: Partial<ClipCue>): void {
@@ -824,11 +925,18 @@ export class ClipsPage implements OnInit {
   setTemplate(template: ClipTemplate, c: Clip, video: HTMLVideoElement): void {
     this.template.set(template);
     this.saved.set(false);
+    if (usesCam(template)) void this.ensureCam(c);
+  }
+
+  /** Gameplay Focus needs the facecam box, also for the preview. */
+  private async ensureCam(c: Clip): Promise<void> {
+    if (!this.cam()) await this.camCall(() => this.api.clipFacecam(c.id));
   }
 
   toggleBackground(event: Event, c: Clip, video: HTMLVideoElement): void {
     if ((event.target as HTMLDetailsElement).open) {
       this.previewAt.set({ t: Math.min(video.currentTime, Math.max(0, (c.duration_seconds ?? 1) - 0.5)) });
+      if (usesCam(this.template())) void this.ensureCam(c);
     } else this.previewAt.set(null);
   }
 
@@ -904,6 +1012,11 @@ export class ClipsPage implements OnInit {
     this.subtitlesOn.set(c.subtitles_enabled);
     this.cropX.set(c.crop_x);
     this.fill.set(c.fill);
+    this.camCorner.set(c.cam_corner);
+    this.camSize.set(c.cam_size);
+    this.split.set(c.split);
+    this.subtitleY.set(c.subtitle_y);
+    this.subStyle.set(c.subtitle_style);
     this.blur.set(c.background_blur);
     this.dim.set(c.background_dim);
     this.previewAt.set(null);

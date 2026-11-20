@@ -25,7 +25,7 @@ from zoneinfo import ZoneInfo
 import httpx
 from sqlalchemy import select
 
-from app.chat.counter import _LAUGH, ChatAggregator
+from app.chat.counter import ChatAggregator, text_counts
 from app.chat.store import ChatStore
 from app.models import ACTIVE_RECORDING, Livestream, Recording, Streamer, SystemConfiguration
 
@@ -55,7 +55,7 @@ def classify_youtube(snippet: dict) -> dict | None:
     if snippet.get("type") not in COUNTED:
         return None
     text = snippet.get("displayMessage") or ""
-    return {"m": 1, "e": len(_EMOTE.findall(text)), "l": 1 if _LAUGH.search(text) else 0}
+    return {"m": 1, "e": len(_EMOTE.findall(text)), **text_counts(text)}
 
 
 @dataclass
@@ -219,7 +219,8 @@ class YouTubeChatReader:
                 at = datetime.fromisoformat(snippet["publishedAt"].replace("Z", "+00:00"))
             except (KeyError, ValueError):
                 continue
-            self._agg.add(chat.streamer, at, counts)
+            self._agg.add(chat.streamer, at, counts, who=snippet.get("authorChannelId"),
+                          text=snippet.get("displayMessage") or "")
         self._flush(chat.streamer, now - SETTLE)
         chat.token = data.get("nextPageToken") or chat.token
         minimum = data.get("pollingIntervalMillis", 0) / 1000

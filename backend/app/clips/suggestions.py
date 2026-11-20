@@ -116,3 +116,42 @@ def suggest_hashtags(streamer: str, category: str | None, cues: list[dict], alia
         if len(word) >= MIN_KEYWORD_CHARS and word not in COMMON_WORDS and word not in SWEAR_WORDS and word not in used:
             tags.append(f"#{word}")
     return " ".join(tags)
+
+
+HIGHLIGHT_MIN_CHARS = 5
+TWO_HIGHLIGHTS_FROM = 7  # words in a subtitle
+
+
+def _highlight_rank(token: str) -> tuple | None:
+    """Higher is stronger; None: never highlighted (short or common words)."""
+    core = _plain(re.sub(r"[^\w]", "", token)).lower()
+    if not core:
+        return None
+    if any(ch.isdigit() for ch in core):
+        return (3, len(core))
+    letters = re.sub(r"[^\w]", "", token)
+    if core in COMMON_WORDS or core in SWEAR_WORDS:
+        return None
+    if len(letters) >= 3 and letters.isupper():
+        return (2, len(core))
+    if len(core) < HIGHLIGHT_MIN_CHARS:
+        return None
+    return (1 if token.endswith("!") else 0, len(core))
+
+
+def highlight_words(cues: list[dict], color: str = "yellow") -> list[list[dict]]:
+    """Word styles per subtitle: its strongest word or two, in `color` and bold.
+
+    No AI: numbers first, then shouted words (capitals or "!"), then the longest uncommon word.
+    A subtitle already styled by hand is left as it is.
+    """
+    out = []
+    for cue in cues:
+        if cue.get("styles"):
+            out.append(list(cue["styles"]))
+            continue
+        tokens = cue["text"].split()
+        ranked = sorted(((r, i) for i, t in enumerate(tokens) if (r := _highlight_rank(t)) is not None), reverse=True)
+        keep = 2 if len(tokens) >= TWO_HIGHLIGHTS_FROM else 1
+        out.append([{"word": i, "color": color, "bold": True} for _, i in sorted(ranked[:keep], key=lambda x: x[1])])
+    return out

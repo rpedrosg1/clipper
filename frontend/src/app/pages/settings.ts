@@ -1,7 +1,7 @@
-import { Component, OnInit, computed, inject, signal } from '@angular/core';
+import { Component, DestroyRef, OnInit, computed, effect, inject, signal } from '@angular/core';
 import { RouterLink } from '@angular/router';
 import { Api } from '../api';
-import { DetectionSettings, MomentsSummary } from '../models';
+import { DetectionEval, DetectionSettings, EvalCount, MomentsSummary, RatingReason } from '../models';
 import { errorMessage } from '../util';
 
 type Weights = DetectionSettings['weights'];
@@ -16,10 +16,7 @@ const WEIGHT_LABEL: Record<keyof Weights, { name: string; help: string }> = {
   imports: [RouterLink],
   template: `
     <h1>Definições</h1>
-    <p class="sub">
-      Afina a deteção de momentos. As alterações aplicam-se em segundos, sem reiniciar nada, e ficam no registo de
-      atividade. Usa as avaliações 👍 / 👎 da página <a routerLink="/momentos">Momentos</a> para decidir.
-    </p>
+    <p class="sub">Afina a deteção com base nas tuas avaliações em <a routerLink="/momentos">Momentos</a>. Aplica-se em segundos.</p>
 
     @if (error()) {
       <div class="banner" role="alert">{{ error() }}</div>
@@ -59,6 +56,41 @@ const WEIGHT_LABEL: Record<keyof Weights, { name: string; help: string }> = {
         </div>
       }
 
+      @if (evaluation(); as ev) {
+        <section class="eval-card" aria-live="polite">
+          <h2 style="margin-top:0">O que estes valores fariam aos {{ ev.rated }} momentos avaliados</h2>
+          <div class="eval-grid">
+            <div>
+              <span class="muted">Bons que ficavam</span>
+              <b [class.eval-worse]="ev.proposed.good.kept < ev.current.good.kept">{{ count(ev.proposed.good) }}</b>
+              <small class="muted">agora {{ count(ev.current.good) }}</small>
+            </div>
+            <div>
+              <span class="muted">Maus que ficavam</span>
+              <b [class.eval-better]="ev.proposed.bad.kept < ev.current.bad.kept"
+                 [class.eval-worse]="ev.proposed.bad.kept > ev.current.bad.kept">{{ count(ev.proposed.bad) }}</b>
+              <small class="muted">agora {{ count(ev.current.bad) }}</small>
+            </div>
+          </div>
+          @if (reasonRows(ev).length) {
+            <p class="muted">Maus por motivo (ficavam / total):
+              @for (r of reasonRows(ev); track r.label; let last = $last) { {{ r.label }} {{ r.kept }}/{{ r.total }}{{ last ? '' : ',' }} }
+            </p>
+          }
+          @if (extraRows(ev).length) {
+            <h3 class="eval-sub">Sinais novos, ainda sem peso</h3>
+            <ul class="eval-extras">
+              @for (x of extraRows(ev); track x.label) {
+                <li>{{ x.label }}: <b>{{ x.good }}</b> dos bons, <b>{{ x.bad }}</b> dos maus</li>
+              }
+            </ul>
+            <p class="muted">Se um sinal aparece muito mais nos bons do que nos maus, vale a pena dar-lhe peso.</p>
+          }
+          <p class="muted">Recalculado com o que foi medido no pico de cada momento. Só conta momentos já encontrados:
+            não mostra momentos novos que estes valores passariam a encontrar.</p>
+        </section>
+      }
+
       <h2>Desfasamento do chat</h2>
       <div class="setting">
         <label for="offset">O chat reage <b>{{ f.chat_offset_seconds }} s</b> depois do momento no vídeo</label>
@@ -90,6 +122,37 @@ export class SettingsPage implements OnInit {
   protected weightKeys = Object.keys(WEIGHT_LABEL) as (keyof Weights)[];
   protected weightLabel = WEIGHT_LABEL;
   private defaults: DetectionSettings['defaults'];
+  protected evaluation = signal<DetectionEval | null>(null);
+  private reasonLabels = new Map<string, string>();
+  protected count = (c: EvalCount) => `${c.kept} de ${c.total}`;
+  protected extraRows = (ev: DetectionEval) =>
+    Object.entries(ev.proposed.extras ?? {})
+      .filter(([, x]) => x.good.measured + x.bad.measured > 0)
+      .map(([id, x]) => ({
+        label: id === 'viewer_clips' ? 'Clips feitos por espectadores' : id === 'clip_requests' ? 'Pedidos de "clip" no chat' : id,
+        good: `${x.good.with} de ${x.good.measured}`,
+        bad: `${x.bad.with} de ${x.bad.measured}`,
+      }));
+  protected reasonRows = (ev: DetectionEval) =>
+    Object.entries(ev.proposed.reasons).map(([id, c]) => ({ label: this.reasonLabels.get(id) ?? id, ...c }));
+
+  constructor() {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    effect(() => {
+      const f = this.form();
+      clearTimeout(timer);
+      if (f) timer = setTimeout(() => void this.evaluate(f), 300); // while dragging a slider, ask once it stops
+    });
+    inject(DestroyRef).onDestroy(() => clearTimeout(timer));
+  }
+
+  private async evaluate(f: DetectionSettings): Promise<void> {
+    try {
+      this.evaluation.set(await this.api.evaluateDetection(f));
+    } catch {
+      this.evaluation.set(null); // the page works without it
+    }
+  }
 
   protected dirty = computed(() => JSON.stringify(this.strip(this.form())) !== this.original());
   protected suggested = computed(() => {
@@ -105,6 +168,7 @@ export class SettingsPage implements OnInit {
       this.form.set(this.strip(settings));
       this.original.set(JSON.stringify(this.strip(settings)));
       this.summary.set(summary);
+      this.api.ratingReasons().then((r: RatingReason[]) => r.forEach((x) => this.reasonLabels.set(x.id, x.label)), () => undefined);
     } catch (e) {
       this.error.set(errorMessage(e));
     }

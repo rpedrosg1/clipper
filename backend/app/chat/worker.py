@@ -132,7 +132,8 @@ class ChatWorker:
             return
         streamer_id = self._streamer_of.get(event.get("broadcaster_user_id"))
         if streamer_id:
-            self._agg.add(streamer_id, self._now(), classify(event))
+            text = (event.get("message") or {}).get("text") or ""
+            self._agg.add(streamer_id, self._now(), classify(event), who=event.get("chatter_user_id"), text=text)
 
     def flush(self, now: datetime) -> None:
         for channel, rows in self._agg.flush(now).items():

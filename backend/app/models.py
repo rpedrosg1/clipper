@@ -206,6 +206,7 @@ class DetectedEvent(Base):
     category_name: Mapped[str | None] = mapped_column(String(200))
     rating: Mapped[str | None] = mapped_column(String(8))  # good | bad | None (user feedback, for calibration)
     rating_note: Mapped[str | None] = mapped_column(String(300))
+    rating_reason: Mapped[str | None] = mapped_column(String(32))  # why it was bad (RATING_REASONS), optional
     rated_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
     error: Mapped[str | None] = mapped_column(String(500))
     created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)

@@ -188,6 +188,28 @@ def test_simulated_platform_is_refused_when_simulation_is_disabled(settings, ses
         assert r.status_code == 422
 
 
+def test_simulated_platform_is_hidden_when_simulation_is_disabled(settings, session_factory):
+    from fastapi.testclient import TestClient
+
+    from app.main import create_app
+    from app.models import SystemConfiguration
+    from app.services.events import LocalEventBus
+    from app.services.monitor import HEARTBEAT_KEY
+
+    with session_factory() as s:
+        s.add(SystemConfiguration(key=HEARTBEAT_KEY, value={
+            "last_tick_at": "2026-11-20T12:00:00+00:00",
+            "platforms": {"twitch": {"status": "ok"}, "simulated": {"status": "ok"}}}))
+        s.commit()
+    app = create_app(settings.model_copy(update={"simulation_enabled": False}),
+                     session_factory=session_factory, bus=LocalEventBus())
+    with TestClient(app) as c:
+        c.post("/api/auth/login", json={"username": "admin", "password": PASSWORD})
+        names = {p["platform"] for p in c.get("/api/system/integrations").json()["platforms"]}
+        assert "simulated" not in names and "twitch" in names
+        assert set(c.get("/api/system/health").json()["monitor"]["platforms"]) == {"twitch"}
+
+
 # --- recording in the API ---------------------------------------------------
 
 

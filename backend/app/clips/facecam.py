@@ -29,7 +29,7 @@ class Box:
     h: float
 
     def as_dict(self) -> dict:
-        return {"x": self.x, "y": self.y, "w": self.w, "h": self.h}
+        return {"x": float(self.x), "y": float(self.y), "w": float(self.w), "h": float(self.h)}  # not numpy: JSON
 
 
 @dataclass(frozen=True)
@@ -38,6 +38,28 @@ class Detection:
     kind: str  # overlay | camera_fills | none
     found: int  # frames where the steady face was seen
     total: int
+
+
+def chosen_box(options: dict | None, streamer_box: dict | None) -> tuple[dict | None, str]:
+    """(box, source) a clip uses, without detecting: set in the clip, the streamer's default, then detection.
+
+    source "unknown": nothing chosen and not detected yet.
+    """
+    options = options or {}
+    if options.get("facecam_source") == "clip":
+        return options.get("facecam"), "clip"
+    if options.get("facecam_source") == "none":
+        return None, "none"
+    if streamer_box:
+        return streamer_box, "streamer"
+    if options.get("facecam_auto") is not None:
+        return options["facecam_auto"].get("box"), "auto"
+    return None, "unknown"
+
+
+def detection_dict(found: "Detection") -> dict:
+    return {"box": found.box.as_dict() if found.box else None, "kind": found.kind, "found": int(found.found),
+            "total": int(found.total)}
 
 
 def _steady_face(faces: list[tuple], width: int, height: int) -> list[tuple]:

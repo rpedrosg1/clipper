@@ -36,6 +36,7 @@ class MomentOut(BaseModel):
     has_footage: bool
     rating: str | None
     rating_note: str | None
+    rating_reason: str | None
     category_id: str | None
     category_name: str | None
     topic_followed: bool  # the category is one of the followed topics
@@ -44,9 +45,21 @@ class MomentOut(BaseModel):
     clip_status: str | None
 
 
+RATING_REASONS = [  # why a moment was bad: tells which signal misled the detector
+    {"id": "nothing", "label": "Não aconteceu nada"},
+    {"id": "just_talk", "label": "Só conversa"},
+    {"id": "noise", "label": "Barulho sem piada"},  # music, alerts, game sounds
+    {"id": "bad_cut", "label": "Bom, mas mal cortado"},
+    {"id": "repeated", "label": "Repetido"},
+    {"id": "other", "label": "Outro"},
+]
+Reason = Literal["nothing", "just_talk", "noise", "bad_cut", "repeated", "other"]
+
+
 class RatingIn(BaseModel):
     rating: Literal["good", "bad"] | None
     note: str | None = Field(default=None, max_length=300)
+    reason: Reason | None = None  # only kept with a bad rating
 
 
 def _followed(session: Session) -> set[str]:
@@ -65,7 +78,7 @@ def _out(e: DetectedEvent, st: Streamer, followed: set[str], clips: dict) -> Mom
         livestream_id=e.livestream_id, event_at=e.event_at, window_start=e.window_start,
         window_end=e.window_end, event_type=e.event_type, signals=e.signals, confidence=e.confidence,
         engagement=e.engagement, status=e.status, error=e.error, has_footage=bool(e.footage_path),
-        rating=e.rating, rating_note=e.rating_note, category_id=e.category_id, category_name=e.category_name,
+        rating=e.rating, rating_note=e.rating_note, rating_reason=e.rating_reason, category_id=e.category_id, category_name=e.category_name,
         topic_followed=e.category_id in followed, discovered_via=st.discovered_via,
         clip_id=clip_id, clip_status=clip_status,
     )
@@ -104,6 +117,11 @@ def list_moments(
     return [_out(e, st, followed, clips) for e, st in rows]
 
 
+@router.get("/moments/rating-reasons")
+def rating_reasons():
+    return RATING_REASONS
+
+
 @router.get("/moments/categories")
 def moment_categories(session: Session = Depends(get_session)):
     """Games/categories that have moments, for the filter (most moments first)."""
@@ -140,9 +158,10 @@ def rate_moment(moment_id: uuid.UUID, body: RatingIn, session: Session = Depends
         raise HTTPException(404, "Momento não encontrado")
     e.rating = body.rating
     e.rating_note = body.note if body.rating else None
+    e.rating_reason = body.reason if body.rating == "bad" else None
     e.rated_at = utcnow() if body.rating else None
     audit(session, user, "moment.rated", "detected_event", e.id,
-          {"rating": body.rating, "engagement": e.engagement, "type": e.event_type})
+          {"rating": body.rating, "reason": e.rating_reason, "engagement": e.engagement, "type": e.event_type})
     session.commit()
     return _out(e, session.get(Streamer, e.streamer_id), _followed(session), _clips(session, [e.id]))
 

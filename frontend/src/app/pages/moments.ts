@@ -3,9 +3,9 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { ActivatedRoute, Router, RouterLink } from '@angular/router';
 import { Api } from '../api';
 import { Events } from '../events';
-import { ClipTemplate, Moment, MomentCategory, MomentsSummary, Streamer } from '../models';
+import { FacecamView, Moment, RatingReason, MomentCategory, MomentsSummary, Streamer } from '../models';
 import { MomentsState } from '../moments-state';
-import { CLIP_TEMPLATES, ClipFormat, lastClipFormat, rememberClipFormat, visibleWidth } from '../clip-formats';
+import { CAM_CORNERS, CLIP_TEMPLATES, ClipFormat, lastClipFormat, rememberClipFormat, usesCam, usesFill, visibleWidth } from '../clip-formats';
 import { LayoutPreview } from '../layout-preview';
 import { CLIP_STATUS_LABEL, PLATFORM_LABEL, errorMessage, formatDateTime, formatRelative } from '../util';
 
@@ -46,35 +46,34 @@ function savedSort(): MomentSort {
   imports: [RouterLink, LayoutPreview],
   template: `
     <h1>Momentos</h1>
-    <p class="sub">
-      Momentos detetados nos diretos gravados, a partir do áudio e (na Twitch, com o chat ligado) do ritmo do chat e das
-      reações. Cada um guarda ~55 s de vídeo: 40 s antes e 15 s depois do pico. A lista atualiza-se sozinha.
-    </p>
+    <p class="sub">Picos de áudio e de chat nos diretos gravados, com 40 s antes e 15 s depois de cada um. Avalia-os para afinar a deteção.</p>
 
     @if (error()) {
       <div class="banner" role="alert">{{ error() }}</div>
     }
 
     @if (summary(); as s) {
-      <ul class="facts">
-        <li><b>{{ s.total }}</b> momentos</li>
-        <li><b>{{ s.unrated }}</b> por avaliar</li>
-        <li><b>{{ s.good }}</b> bons{{ s.avg_engagement_good !== null ? ' · média ' + pct(s.avg_engagement_good) : '' }}</li>
-        <li><b>{{ s.bad }}</b> maus{{ s.avg_engagement_bad !== null ? ' · média ' + pct(s.avg_engagement_bad) : '' }}</li>
-      </ul>
-      @if (s.unrated > 0) {
-        <p>
-          <button class="btn primary" type="button" (click)="openNextUnrated()" [disabled]="!nextUnrated(null)">
-            ▶ Avaliar os que faltam
-          </button>
-          <span class="muted"> · 👍 / 👎 afinam o limiar e os pesos da deteção.</span>
-        </p>
-      }
-      @if (s.good > 0 && rating() !== 'good') {
-        <p>
-          <button class="btn small" type="button" (click)="setRating('good')">🎬 Gerar clips dos bons ({{ s.good }})</button>
-        </p>
-      }
+      <section class="queue" aria-label="Avaliação">
+        <div class="queue-actions">
+          @if (s.unrated > 0) {
+            <button class="btn primary queue-go" type="button" (click)="openNextUnrated()" [disabled]="!nextUnrated(null)">
+              ▶ Avaliar os que faltam <span class="queue-count">{{ s.unrated }}</span>
+            </button>
+          } @else {
+            <span class="queue-done">Está tudo avaliado.</span>
+          }
+          @if (s.good > 0 && rating() !== 'good') {
+            <button class="btn" type="button" (click)="setRating('good')">🎬 Gerar clips dos bons ({{ s.good }})</button>
+          }
+        </div>
+        <ul class="facts queue-facts">
+          <li><b>{{ s.total }}</b> momentos</li>
+          <li><b>{{ s.unrated }}</b> por avaliar</li>
+          <li><b>{{ s.good }}</b> bons{{ s.avg_engagement_good !== null ? ', média ' + pct(s.avg_engagement_good) : '' }}</li>
+          <li><b>{{ s.bad }}</b> maus{{ s.avg_engagement_bad !== null ? ', média ' + pct(s.avg_engagement_bad) : '' }}</li>
+        </ul>
+        <p class="muted queue-why">As tuas avaliações afinam o limiar e os pesos da deteção.</p>
+      </section>
     }
 
     <div class="add-form" style="padding-top:0">
@@ -152,7 +151,7 @@ function savedSort(): MomentSort {
               <td>
                 <span class="name">{{ m.username }}</span>
                 @if (isNew(m)) {
-                  <span class="pill live">Novo</span>
+                  <span class="pill new">Novo</span>
                 }
                 <div class="muted">{{ platform(m.platform) }}</div>
               </td>
@@ -170,7 +169,7 @@ function savedSort(): MomentSort {
                   <div><span class="pill">{{ statusLabel(m.status) }}</span></div>
                 }
                 @if (m.error) {
-                  <div class="muted">{{ m.error }}</div>
+                  <div class="muted m-error" [attr.title]="m.error">{{ m.error }}</div>
                 }
               </td>
               <td class="num m-score">
@@ -183,6 +182,9 @@ function savedSort(): MomentSort {
                     <span class="sig-name">{{ s.label }}</span>
                     <span class="meter sig-meter"><i [style.width.%]="s.score * 100"></i></span>
                   </div>
+                }
+                @if (extras(m); as x) {
+                  <div class="sig-extra" title="Registado para comparar com as avaliações; ainda não conta na pontuação">{{ x }}</div>
                 }
               </td>
               <td class="m-video">
@@ -197,6 +199,13 @@ function savedSort(): MomentSort {
                         title="Bom momento" (click)="rate(m, 'good')">👍</button>
                 <button class="btn small" type="button" [class.danger]="m.rating === 'bad'" [attr.aria-pressed]="m.rating === 'bad'"
                         title="Mau momento" (click)="rate(m, 'bad')">👎</button>
+                @if (m.rating === 'bad' && reasons().length) {
+                  <select class="reason-select" aria-label="Porque foi mau (opcional)" [value]="m.rating_reason ?? ''"
+                          (change)="setReason(m, $any($event.target).value || null)">
+                    <option value="">Porquê?</option>
+                    @for (r of reasons(); track r.id) { <option [value]="r.id" [selected]="m.rating_reason === r.id">{{ r.label }}</option> }
+                  </select>
+                }
                 @if (m.rating === 'good' && m.has_footage || m.clip_id) {
                   <div class="m-clip">
                     @if (m.clip_id && m.clip_status !== 'FAILED') {
@@ -241,6 +250,15 @@ function savedSort(): MomentSort {
           <button class="btn small" type="button" (click)="close()" aria-label="Fechar">✕ Fechar</button>
         </header>
         <video #video [src]="'/api/moments/' + m.id + '/footage'" controls autoplay preload="metadata" class="player-video"></video>
+        @if (askReason(); as ask) {
+          <div class="reason-ask" role="group" aria-label="Porque foi mau o momento anterior (opcional)">
+            <span>👎 {{ ask.username }}: porquê? <small class="muted">(opcional)</small></span>
+            @for (r of reasons(); track r.id; let i = $index) {
+              <button class="btn small" type="button" (click)="answerReason(r.id)"><kbd>{{ i + 1 }}</kbd> {{ r.label }}</button>
+            }
+            <button class="link-btn" type="button" (click)="askReason.set(null)">Ignorar</button>
+          </div>
+        }
         <div class="player-actions">
           <button class="btn" type="button" [class.primary]="m.rating === 'good'" [attr.aria-pressed]="m.rating === 'good'"
                   (click)="rate(m, 'good', true)">👍 Bom <kbd>B</kbd></button>
@@ -265,8 +283,7 @@ function savedSort(): MomentSort {
           </button>
         </div>
         <p class="muted" style="margin:0">
-          Atalhos: <kbd>B</kbd> bom · <kbd>M</kbd> mau · <kbd>P</kbd> pico · <kbd>←</kbd> anterior · <kbd>→</kbd> seguinte · <kbd>Esc</kbd> fechar
-          (ou clique fora da janela). Avaliar passa ao seguinte automaticamente.
+          Avaliar passa ao seguinte por avaliar. <kbd>Esc</kbd> ou um clique fora da janela fecha.
         </p>
       }
     </dialog>
@@ -283,6 +300,8 @@ function savedSort(): MomentSort {
         <div class="format-body">
           <app-layout-preview class="format-preview" [src]="'/api/moments/' + m.id + '/footage'" [template]="format().template"
                               [cropX]="format().crop_x" [fill]="format().fill" [start]="peakStart(m)"
+                              [cam]="usesCam(format().template) ? (pickCam()?.box ?? null) : null"
+                              [camCorner]="format().cam_corner" [camSize]="format().cam_size" [split]="format().split"
                               label="Pré-visualização do formato" />
           <div class="format-options">
             <div class="format-choices" role="radiogroup" aria-label="Formato do clip">
@@ -293,16 +312,55 @@ function savedSort(): MomentSort {
                 </button>
               }
             </div>
-            @if (format().template === 'fullscreen') {
+            @if (usesCam(format().template)) {
+              @if (pickCam(); as view) {
+                @if (!view.box) {
+                  <p class="cam-missing" role="status">Não encontrei a facecam neste momento: o clip sai como Full Screen
+                    até a marcares no editor do clip.</p>
+                }
+              } @else {
+                <p class="muted" role="status">A procurar a facecam…</p>
+              }
+            }
+            @if (format().template === 'split') {
+              <label class="field">
+                <span>Altura da facecam <small class="muted">{{ pct(format().split) }} em cima, {{ pct(1 - format().split) }} para o jogo</small></span>
+                <input type="range" min="0.25" max="0.5" step="0.01" [value]="format().split"
+                       (input)="changeFormat({ split: +$any($event.target).value })" />
+              </label>
+              <label class="field">
+                <span>Parte do jogo</span>
+                <input type="range" min="0" max="1" step="0.01" [value]="format().crop_x"
+                       (input)="changeFormat({ crop_x: +$any($event.target).value })" />
+              </label>
+            }
+            @if (format().template === 'gameplay') {
+              <div class="field">
+                <span>Canto da facecam</span>
+                <div class="corner-picks" role="radiogroup" aria-label="Canto da janela da facecam">
+                  @for (k of corners; track k.id) {
+                    <button type="button" role="radio" [attr.aria-checked]="format().cam_corner === k.id"
+                            [class.on]="format().cam_corner === k.id" [attr.aria-label]="k.label" [attr.title]="k.label"
+                            (click)="changeFormat({ cam_corner: k.id })">{{ k.arrow }}</button>
+                  }
+                </div>
+              </div>
+              <label class="field">
+                <span>Tamanho da facecam <small class="muted">{{ pct(format().cam_size) }} da largura</small></span>
+                <input type="range" min="0.2" max="0.5" step="0.01" [value]="format().cam_size"
+                       (input)="changeFormat({ cam_size: +$any($event.target).value })" />
+              </label>
+            }
+            @if (usesFill(format().template)) {
               <label class="field">
                 <span>Tamanho da imagem <small class="muted">mostra {{ shown(format().fill) }}% da largura</small></span>
                 <input type="range" min="0" max="1" step="0.05" [value]="format().fill"
-                       (change)="changeFormat({ fill: +$any($event.target).value })" />
+                       (input)="changeFormat({ fill: +$any($event.target).value })" />
               </label>
               <label class="field">
                 <span>Parte da imagem</span>
                 <input type="range" min="0" max="1" step="0.01" [value]="format().crop_x"
-                       (change)="changeFormat({ crop_x: +$any($event.target).value })" />
+                       (input)="changeFormat({ crop_x: +$any($event.target).value })" />
               </label>
             }
             <label class="format-switch">
@@ -371,6 +429,7 @@ export class Moments implements OnInit {
     this.livestreamId.set(q.get('livestream') ?? '');
     if (this.streamerId() || this.livestreamId()) this.rating.set(''); // "7 momentos ›" must show all 7
     if (q.get('avaliacao') === 'good') this.rating.set('good');
+    this.api.ratingReasons().then((r) => this.reasons.set(r), () => undefined); // optional: rating works without
     try {
       this.streamers.set(await this.api.streamers());
     } catch (e) {
@@ -449,6 +508,7 @@ export class Moments implements OnInit {
   }
 
   onClosed(): void {
+    this.askReason.set(null);
     this.releaseVideo();
     this.playing.set(null);
     this.history.set([]);
@@ -519,6 +579,12 @@ export class Moments implements OnInit {
     const m = this.current();
     if (!m || event.ctrlKey || event.metaKey || event.altKey) return;
     const key = event.key.toLowerCase();
+    const ask = this.askReason();
+    if (ask && /^[1-9]$/.test(key) && this.reasons()[+key - 1]) {
+      void this.answerReason(this.reasons()[+key - 1].id);
+      event.preventDefault();
+      return;
+    }
     if (key === 'b') void this.rate(m, 'good', true);
     else if (key === 'm') void this.rate(m, 'bad', true);
     else if (key === 'p') {
@@ -531,6 +597,26 @@ export class Moments implements OnInit {
   }
 
   // ------------------------------------------------------------ rating
+  protected reasons = signal<RatingReason[]>([]);
+  /** The moment just rated 👎 in the player: its reason can still be given while watching the next one. */
+  protected askReason = signal<{ id: string; username: string } | null>(null);
+
+  async answerReason(reason: string): Promise<void> {
+    const ask = this.askReason();
+    this.askReason.set(null);
+    const m = ask && this.rows().find((r) => r.id === ask.id);
+    if (m) await this.setReason(m, reason);
+  }
+
+  async setReason(m: Moment, reason: string | null): Promise<void> {
+    try {
+      const updated = await this.api.rateMoment(m.id, 'bad', reason);
+      this.rows.update((rows) => rows.map((r) => (r.id === m.id ? updated : r)));
+    } catch (e) {
+      this.error.set(errorMessage(e));
+    }
+  }
+
   async rate(m: Moment, value: 'good' | 'bad', advance = false): Promise<void> {
     const next = m.rating === value ? null : value; // clicking the active button clears it
     this.seen(m.id);
@@ -541,6 +627,7 @@ export class Moments implements OnInit {
       const summary = await this.api.momentsSummary();
       this.summary.set(summary);
       this.momentsState.unrated.set(summary.unrated);
+      this.askReason.set(next === 'bad' && advance ? { id: m.id, username: m.username } : null);
       if (advance && next !== null) this.openNextUnrated();
     } catch (e) {
       this.error.set(errorMessage(e));
@@ -555,14 +642,32 @@ export class Moments implements OnInit {
       return;
     }
     this.format.set(lastClipFormat());
+    this.pickCam.set(null);
     this.picking.set(m);
     this.picker().nativeElement.showModal();
+    if (usesCam(this.format().template)) void this.loadPickCam(m);
   }
 
   protected shown = visibleWidth;
+  protected usesFill = usesFill;
+  protected usesCam = usesCam;
+  protected readonly corners = CAM_CORNERS;
+  /** The facecam box a clip of the moment being chosen would use (streamer default or detection). */
+  protected pickCam = signal<FacecamView | null>(null);
 
-  changeFormat(change: { template?: ClipTemplate; subtitles_enabled?: boolean; crop_x?: number; fill?: number }): void {
+  private async loadPickCam(m: Moment): Promise<void> {
+    try {
+      const view = await this.api.momentFacecam(m.id);
+      if (this.picking()?.id === m.id) this.pickCam.set(view);
+    } catch {
+      if (this.picking()?.id === m.id) this.pickCam.set({ box: null, source: 'unavailable', streamer_default: null, detection: null });
+    }
+  }
+
+  changeFormat(change: Partial<ClipFormat>): void {
     this.format.update((f) => ({ ...f, ...change }));
+    const m = this.picking();
+    if (change.template && usesCam(change.template) && m && !this.pickCam()) void this.loadPickCam(m);
   }
 
   closePicker(): void {
@@ -601,13 +706,24 @@ export class Moments implements OnInit {
   }
   protected isNew = (m: Moment) => this.fresh().has(m.id);
   protected signalList(m: Moment) {
-    return Object.entries(m.signals).map(([name, s]) => ({ name, label: SIGNAL_LABEL[name] ?? name, ...s }));
+    return Object.entries(m.signals)
+      .filter(([name]) => name in SIGNAL_LABEL) // the rest is only recorded (viewer clips, chat details)
+      .map(([name, s]) => ({ name, label: SIGNAL_LABEL[name], ...(s as { value: number; z?: number; above_db?: number; score: number }) }));
+  }
+  protected extras(m: Moment): string {
+    const out: string[] = [];
+    const clips = m.signals.viewer_clips;
+    if (clips?.count) out.push(`🎬 ${clips.count} ${clips.count === 1 ? 'clip' : 'clips'} de espectadores`);
+    const chat = m.signals.chat_extra;
+    if (chat?.clip_requests) out.push(`${chat.clip_requests} a pedir clip`);
+    if (chat?.people) out.push(`${chat.people} pessoas a escrever`);
+    return out.join(' · ');
   }
   protected signalTitle(s: { label: string; z?: number; above_db?: number }): string {
     return s.above_db !== undefined ? `${s.label}: ${s.above_db} dB acima do normal` : `${s.label}: z = ${s.z}`;
   }
   protected agreeing(m: Moment): string {
-    const all = Object.values(m.signals);
+    const all = this.signalList(m);
     return `${all.filter((s) => s.score > ACTIVE_SIGNAL_SCORE).length} de ${all.length} sinais`;
   }
   protected relative = (iso: string) => formatRelative(iso, this.now());

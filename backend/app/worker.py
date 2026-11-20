@@ -8,6 +8,7 @@ through Redis when REDIS_URL is set.
 import asyncio
 import logging
 import signal
+from datetime import datetime, timezone
 
 from app.config import get_settings
 from app.db import make_engine, make_session_factory
@@ -15,8 +16,11 @@ from app.logging_setup import setup_logging
 from app.platforms.registry import build_adapters
 from app.services.events import make_bus
 from app.services.discovery import Discovery
+from app.services.viewer_clips import ViewerClips
 from app.services.monitor import Monitor
 from app.services.notifier import DiscordNotifier
+
+VIEWER_CLIPS_SECONDS = 120  # moments are asked once each, ten minutes after their peak
 
 log = logging.getLogger("clipper.worker")
 
@@ -43,10 +47,18 @@ async def main() -> None:
     # Topics (games/categories): only with a real Twitch integration.
     discovery = Discovery(session_factory, adapters["twitch"]) if hasattr(adapters["twitch"], "top_streams") else None
     next_discovery = 0.0
+    viewer_clips = ViewerClips(session_factory, adapters["twitch"]) if hasattr(adapters["twitch"], "clips") else None
+    next_viewer_clips = 0.0
 
     log.info("monitor started", extra={"interval": settings.monitor_interval_seconds,
                                        "topics": discovery is not None})
     while not stop.is_set():
+        if viewer_clips and loop.time() >= next_viewer_clips:
+            next_viewer_clips = loop.time() + VIEWER_CLIPS_SECONDS
+            try:
+                await viewer_clips.tick(datetime.now(timezone.utc))
+            except Exception:  # never stops monitoring
+                log.exception("viewer clips tick failed")
         if discovery and loop.time() >= next_discovery:
             next_discovery = loop.time() + settings.discovery_interval_seconds
             try:

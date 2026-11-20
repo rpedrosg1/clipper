@@ -67,6 +67,7 @@ def env(session_factory, tmp_path):
 
     def make(**over):
         kw = dict(media_root=tmp_path, bus=LocalEventBus(), loudness=loudness, extract=extract,
+                  probe=lambda path: 55.0,
                   config=DetectorConfig(warmup_samples=30), before_seconds=40, after_seconds=15)
         kw.update(over)
         return DetectionWorker(session_factory, **kw)
@@ -127,14 +128,61 @@ def test_old_footage_from_before_the_worker_started_is_ignored(env):
     assert len(env.measured) <= 6  # only the recent minute
 
 
-def test_failed_footage_copy_is_recorded_not_lost(env):
+def loud_moment(env):
     for i in range(20):
         write_segment(env.buf, T0 + timedelta(seconds=SEG * i))
     env.loud.add(segment_name(T0 + timedelta(seconds=120)))
+
+
+def skipped(sf):
+    from app.detection.worker import SKIPPED_KEY
+    from app.models import SystemConfiguration
+
+    with sf() as s:
+        row = s.get(SystemConfiguration, SKIPPED_KEY)
+        return row.value["recent"] if row else []
+
+
+def test_a_failed_footage_copy_is_not_kept_as_a_moment_but_is_reported(env):
+    loud_moment(env)
     env.extract.fail = True
     run(env.make(startup_lookback_seconds=600).tick(T0 + timedelta(seconds=205)))
-    e = events(env.sf)[0]
-    assert e.status == "FAILED" and "boom" in e.error
+    assert events(env.sf) == []
+    [miss] = skipped(env.sf)
+    assert "boom" in miss["reason"] and miss["streamer"] == "alice"
+
+
+def test_short_footage_is_thrown_away(env):
+    loud_moment(env)
+    run(env.make(startup_lookback_seconds=600, probe=lambda path: 10.0).tick(T0 + timedelta(seconds=205)))
+    assert events(env.sf) == []
+    assert list((env.root / "events").glob("*.mp4")) == []  # the short file is deleted too
+    assert "10 s" in skipped(env.sf)[0]["reason"]
+
+
+def test_minimum_footage_is_configurable(env):
+    loud_moment(env)
+    run(env.make(startup_lookback_seconds=600, probe=lambda path: 30.0, min_footage_seconds=25)
+        .tick(T0 + timedelta(seconds=205)))
+    assert len(events(env.sf)) == 1
+
+
+def test_only_the_last_skipped_moments_are_kept(env):
+    from app.detection.worker import SKIPPED_KEEP
+
+    w = env.make(probe=lambda path: 0.0)
+    for i in range(SKIPPED_KEEP + 5):
+        w._remember_skip(env.ids.streamer, "alice", T0 + timedelta(minutes=i), "x")
+    recent = skipped(env.sf)
+    assert len(recent) == SKIPPED_KEEP and recent[-1]["at"] == (T0 + timedelta(minutes=SKIPPED_KEEP + 4)).isoformat()
+
+
+def test_footage_seconds_of_an_empty_file_is_zero(tmp_path):
+    from app.recording.buffer import footage_seconds
+
+    f = tmp_path / "x.mp4"
+    f.write_bytes(b"mp4")
+    assert footage_seconds(f) == 0
 
 
 def test_pending_moment_is_saved_when_the_stream_ends(env):
@@ -305,3 +353,35 @@ def test_footage_already_analysed_is_not_analysed_again_after_a_pause(env):
 
     run(scenario())
     assert len(env.measured) == len(set(env.measured))
+
+
+def test_a_moment_keeps_who_reacted_and_clip_requests_around_its_peak(env):
+    from app.chat.store import ChatStore
+
+    store = ChatStore(env.root / "chat")
+    rows = _chat_rows(range(0, 200), spike_at=range(121, 127))
+    rows = [(t, {**r, "u": 30 if r["m"] == 40 else 3, "c": 2 if r["m"] == 40 else 0, "r": 1, "s": 0}) for t, r in rows]
+    store.write(str(env.ids.streamer), rows)
+    for i in range(20):
+        write_segment(env.buf, T0 + timedelta(seconds=SEG * i))
+    env.loud.add(segment_name(T0 + timedelta(seconds=120)))
+    run(env.make(startup_lookback_seconds=600, chat=store).tick(T0 + timedelta(seconds=205)))
+    extra = events(env.sf)[0].signals["chat_extra"]
+    assert extra["people"] == 30 and extra["clip_requests"] == 12  # recorded, not scored
+
+
+def test_recent_skipped_moments_show_up_as_a_warning(client, session_factory):
+    from app.detection.worker import SKIPPED_KEY
+    from app.models import SystemConfiguration
+
+    now = datetime.now(timezone.utc)
+    with session_factory() as s:
+        s.add(SystemConfiguration(key=SKIPPED_KEY, value={"recent": [
+            {"at": (now - timedelta(days=3)).isoformat(), "streamer": "old", "reason": "x"},
+            {"at": (now - timedelta(hours=1)).isoformat(), "streamer": "bob", "reason": "x"},
+            {"at": now.isoformat(), "streamer": "ana", "reason": "x"},
+        ]}))
+        s.commit()
+    [alert] = [a for a in client.get("/api/system/alerts").json() if a["kind"] == "moments_skipped"]
+    assert alert["level"] == "warning" and "2 momentos" in alert["message"]
+    assert "ana" in alert["message"] and "bob" in alert["message"] and "old" not in alert["message"]

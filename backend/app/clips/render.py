@@ -10,7 +10,8 @@ from pathlib import Path
 
 from app.clips.suggestions import suggest_hashtags, suggest_title
 from app.clips.subtitles import Cue, Transcript, cue_dict, group_cues
-from app.clips.templates import CLASSIC, template_filter, text_positions
+from app.clips.templates import (CLASSIC, subtitle_middle, DEFAULT_CAM_SIZE, DEFAULT_CORNER, DEFAULT_SPLIT, GAMEPLAY, SPLIT, cam_window,
+                                 template_filter, text_positions)
 from app.clips.textlayer import Fonts, build_text_layer
 
 log = logging.getLogger("clipper.clips")
@@ -66,6 +67,12 @@ class ClipJob:
     show_subtitles: bool = True  # off: the text is kept, but not drawn on the video
     crop_x: float = 0.5
     fill: float = 1.0  # Full Screen: 0 = whole picture, 1 = screen filled
+    cam: dict | None = None  # Gameplay Focus: facecam box in the original picture (0..1); None = no window
+    cam_corner: str = DEFAULT_CORNER
+    cam_size: float = DEFAULT_CAM_SIZE
+    split: float = DEFAULT_SPLIT  # Split Screen: share of the height for the facecam
+    subtitle_y: float | None = None  # chosen height of the subtitles (middle, share of height); None = automatic
+    subtitle_style: str = "classic"  # one of textlayer.SUBTITLE_STYLES
 
 
 def _or(value: int | None, default: int) -> int:
@@ -115,17 +122,24 @@ def _probe(path: Path, cfg: RenderConfig) -> RenderResult:
 
 def render_vertical(source: Path, out: Path, cfg: RenderConfig | None = None, text_layer: Path | None = None,
                     blur: int | None = None, dim: int | None = None, template: str = CLASSIC,
-                    crop_x: float = 0.5, fill: float = 1.0) -> RenderResult:
+                    crop_x: float = 0.5, fill: float = 1.0, cam: dict | None = None,
+                    cam_corner: str = DEFAULT_CORNER, cam_size: float = DEFAULT_CAM_SIZE,
+                    split: float = DEFAULT_SPLIT) -> RenderResult:
     """Render to a temporary file and move it into place only once it is known to be good."""
     cfg = cfg or RenderConfig()
     source, out = Path(source), Path(out)
+    window = None
+    if template == GAMEPLAY and cam:
+        size = _probe(source, cfg)
+        window = cam_window(cam_corner, cam_size, cam, size.width, size.height, fill, cfg.width, cfg.height)
     out.parent.mkdir(parents=True, exist_ok=True)
     part = out.with_suffix(".part.mp4")
     cmd = [
         cfg.ffmpeg, "-y", "-hide_banner", "-nostats", "-loglevel", "error", "-i", str(source),
         *(["-f", "concat", "-safe", "0", "-i", str(text_layer)] if text_layer else []),
         "-filter_complex", template_filter(template, cfg.width, cfg.height, bool(text_layer),
-                                           _or(blur, cfg.background_blur), _or(dim, cfg.background_dim), crop_x, fill),
+                                           _or(blur, cfg.background_blur), _or(dim, cfg.background_dim), crop_x, fill,
+                                           cam, window, split),
         "-map", "[v]", "-map", "0:a:0?",
         "-c:v", "libx264", "-preset", cfg.preset, "-crf", str(cfg.crf), "-threads", str(cfg.threads),
         "-c:a", "aac", "-b:a", cfg.audio_bitrate, "-ar", "48000", "-movflags", "+faststart", "-f", "mp4", str(part),
@@ -170,7 +184,8 @@ def make_clip(source: Path, out: Path, cfg: RenderConfig | None = None,
                 extra["title"] = suggest_title(said, job.peak_seconds, job.streamer, job.category, cfg.game_aliases)
     title = job.title or extra.get("title")
     look = {"blur": job.background_blur, "dim": job.background_dim, "template": job.template, "crop_x": job.crop_x,
-            "fill": job.fill}
+            "fill": job.fill, "cam": job.cam, "cam_corner": job.cam_corner, "cam_size": job.cam_size,
+            "split": job.split}
     shown = cues if job.show_subtitles else []
     if not shown and not title:
         return replace(render_vertical(source, out, cfg, **look), **extra)
@@ -178,9 +193,11 @@ def make_clip(source: Path, out: Path, cfg: RenderConfig | None = None,
     folder = out.with_suffix(".text")
     try:
         size = _probe(source, cfg)
-        top, title_y = text_positions(job.template, size.width, size.height, cfg.width, cfg.height, job.fill)
+        top, title_y = text_positions(job.template, size.width, size.height, cfg.width, cfg.height, job.fill,
+                                      job.split if job.template == SPLIT and job.cam else None)
+        middle = subtitle_middle(job.template, job.split, bool(job.cam), job.subtitle_y, cfg.height)
         layer = build_text_layer(shown, title, top, title_y, size.duration_seconds, folder, cfg.fonts,
-                                 cfg.width, cfg.height)
+                                 cfg.width, cfg.height, middle, job.subtitle_style)
         return replace(render_vertical(source, out, cfg, text_layer=layer, **look), **extra)
     finally:
         shutil.rmtree(folder, ignore_errors=True)

@@ -185,7 +185,11 @@ export interface Moment {
   window_start: string;
   window_end: string;
   event_type: string;
-  signals: Record<string, { value: number; z?: number; above_db?: number; score: number }>;
+  /** Scored signals, plus what is only recorded (M7): viewer_clips and chat_extra. */
+  signals: Record<string, { value: number; z?: number; above_db?: number; score: number }> & {
+    viewer_clips?: { count: number; views: number };
+    chat_extra?: { people: number; repeated: number; clip_requests: number; hype: number };
+  };
   confidence: number;
   engagement: number;
   status: string;
@@ -193,6 +197,7 @@ export interface Moment {
   has_footage: boolean;
   rating: 'good' | 'bad' | null;
   rating_note: string | null;
+  rating_reason: string | null;
   category_id: string | null;
   category_name: string | null;
   topic_followed: boolean;
@@ -217,9 +222,11 @@ export interface FacecamView {
   streamer_default: FacecamBox | null;
 }
 
-export type ClipTemplate = 'classic' | 'fullscreen';
+export type ClipTemplate = 'classic' | 'fullscreen' | 'gameplay' | 'split';
+export type CamCorner = 'top-left' | 'top-right' | 'bottom-left' | 'bottom-right';
 
 export type WordColor = 'yellow' | 'green' | 'red' | 'blue' | 'pink';
+export type SubtitleStyle = 'classic' | 'bold' | 'yellow' | 'box';
 
 export interface WordStyle {
   word: number;
@@ -267,6 +274,11 @@ export interface Clip {
   subtitles_enabled: boolean;
   crop_x: number;
   fill: number;
+  cam_corner: CamCorner;
+  cam_size: number;
+  split: number;
+  subtitle_y: number | null;
+  subtitle_style: SubtitleStyle;
   created_at: string;
   rendered_at: string | null;
   reviewed_at: string | null;
@@ -321,4 +333,25 @@ export interface SystemAlert {
   level: 'error' | 'warning';
   message: string;
   link: string;
+}
+
+export interface RatingReason {
+  id: string;
+  label: string;
+}
+
+export interface EvalCount {
+  total: number;
+  kept: number;
+}
+
+export interface ExtraCount {
+  good: { measured: number; with: number };
+  bad: { measured: number; with: number };
+}
+
+export interface DetectionEval {
+  rated: number;
+  proposed: { good: EvalCount; bad: EvalCount; reasons: Record<string, EvalCount>; extras: Record<string, ExtraCount> };
+  current: { good: EvalCount; bad: EvalCount; reasons: Record<string, EvalCount> };
 }

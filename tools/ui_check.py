@@ -194,7 +194,7 @@ async def main():
             await show_all_moments()
             rows = await p.js("document.querySelectorAll('main tbody tr').length")
             check(f"lista de momentos ({rows} linhas)", rows and rows > 0)
-            check("hora relativa ('há …' / 'agora')", await p.js("/há |agora/.test(document.querySelector('main tbody').innerText)"))
+            check("hora relativa ('há …' / 'agora' / 'ontem')", await p.js("/há |agora|ontem|anteontem/.test(document.querySelector('main tbody').innerText)"))
             await p.shot("2-momentos.png")
 
             async def open_first():
@@ -298,6 +298,21 @@ async def main():
                     check("atalho B avalia o momento aberto como bom", on_target and rating == "good")
                     await p.key("Escape", "Escape", 27)
                     await asyncio.sleep(0.5)
+                    await show_all_moments()  # the temporary moment is rated now: not in "Por avaliar"
+                    await open_first()
+                    on_target = target in (await p.js("document.querySelector('dialog.player video')?.getAttribute('src') ?? ''"))
+                    if on_target:  # 👎 then key 1: the reason goes to the temporary moment, never to the next one
+                        await p.key("m", "KeyM", 77)
+                        await asyncio.sleep(1.5)
+                        asked = await p.js("document.querySelector('.reason-ask')?.innerText ?? ''")
+                        await p.key("1", "Digit1", 49)
+                        await asyncio.sleep(1.2)
+                        reason = await p.js(f"""fetch('/api/moments?limit=200').then(r => r.json())
+                          .then(ms => ms.find(m => m.id === '{target}')?.rating_reason ?? null)""")
+                    check(f"👎 pergunta o motivo e a tecla 1 guarda-o ({reason if on_target else 'não aberto'})",
+                          on_target and bool(asked) and reason == "nothing")
+                    await p.key("Escape", "Escape", 27)
+                    await asyncio.sleep(0.5)
                 finally:
                     subprocess.run(["docker", "compose", "exec", "-T", "detector", "python", "-c", DELETE_TEST_MOMENT],
                                    cwd=repo, check=True, capture_output=True)
@@ -311,8 +326,8 @@ async def main():
             if await p.js(f"!!{gen}"):  # opens the format window only: nothing is requested
                 await p.js(f"{gen}.click()")
                 await asyncio.sleep(1.5)
-                check("Gerar clip: janela de formato com Classic e Full Screen",
-                      await p.js("document.querySelectorAll('dialog.format-picker .format-choice').length === 2"))
+                check("Gerar clip: janela de formato com os 4 formatos",
+                      await p.js("document.querySelectorAll('dialog.format-picker .format-choice').length === 4"))
                 t0 = await p.js(live_time(".format-preview"))
                 await asyncio.sleep(1)
                 check("Gerar clip: pré-visualização em vídeo a tocar",
@@ -325,6 +340,21 @@ async def main():
                 await asyncio.sleep(0.4)
                 check("Gerar clip: mudar o formato muda a pré-visualização logo",
                       await p.js(live_hash(".format-preview")) != before)
+                await p.js("[...document.querySelectorAll('.format-choice')].find(b => b.innerText.includes('Gameplay')).click()")
+                for _ in range(20):  # waits for the facecam box (streamer default or detection)
+                    if not await p.js("document.querySelector('dialog.format-picker').innerText.includes('A procurar a facecam')"):
+                        break
+                    await asyncio.sleep(0.5)
+                await asyncio.sleep(0.3)
+                has_cam = not await p.js("!!document.querySelector('dialog.format-picker .cam-missing')")
+                before = await p.js(live_hash(".format-preview"))
+                await p.js("[...document.querySelectorAll('dialog.format-picker .corner-picks button')].find(b => b.getAttribute('aria-checked') !== 'true').click()")
+                await asyncio.sleep(0.4)
+                moved = await p.js(live_hash(".format-preview")) != before
+                check(f"Gerar clip: Gameplay Focus com canto da facecam ({'facecam encontrada' if has_cam else 'sem facecam: aviso'})",
+                      await p.js("document.querySelectorAll('dialog.format-picker .corner-picks button').length === 4")
+                      and (moved if has_cam else True))
+                await p.shot("8c-gameplay.png")
                 await p.shot("8b-formato.png")
                 await p.js("document.querySelector('dialog.format-picker').close()")
             check("menu tem 'Clips'", await p.js("[...document.querySelectorAll('nav a')].some(a => a.innerText.trim() === 'Clips')"))
@@ -338,7 +368,7 @@ async def main():
                 check(f"Clips: vídeo vertical a tocar ({size})", size == [1080, 1920])
                 box = await p.js("(() => { const r = document.querySelector('dialog.player video').getBoundingClientRect(); return r.height > r.width; })()")
                 check("Clips: pré-visualização em formato vertical", box)
-                check("Clips: formato e legendas no editor", await p.js("document.querySelectorAll('.format-tabs button').length === 2 && !!document.querySelector('.format-switch input')"))
+                check("Clips: formato e legendas no editor", await p.js("document.querySelectorAll('.format-tabs button').length === 4 && !!document.querySelector('.format-switch input')"))
                 check("Clips: campo do título do vídeo", await p.js("document.querySelector('.clip-texts').innerText.includes('Título no topo')"))
                 await p.shot("9-clip-video.png")
                 if await p.js("document.querySelectorAll('.cue-list .cue').length") > 0:
@@ -353,7 +383,7 @@ async def main():
                     check("Clips: palavra escolhida mostra cor, negrito e tamanho (sem guardar)",
                           await p.js("document.querySelectorAll('.word-tools .swatch').length === 6 && document.querySelector('.word-tools').innerText.includes('Negrito')"))
                     await p.shot("9b-clip-editor.png")
-                await p.js("[...document.querySelectorAll('.studio-more summary')].find(s => s.innerText.includes('Fundo')).click()")
+                await p.js("[...document.querySelectorAll('.studio-more summary')].find(s => /Fundo|Tamanho e parte|Imagem e janela|Divisão/.test(s.innerText)).click()")
                 await asyncio.sleep(1.5)
                 big = "document.querySelector('dialog.player video.clip-video')"
                 await p.js(f"(() => {{ const v = {big}; v.pause(); v.currentTime = 5; }})()")
@@ -367,8 +397,29 @@ async def main():
                 check(f"Clips: pré-visualização toca com o vídeo grande (diferença {gap:.2f} s)",
                       await p.js(live_time(".bg-preview")) > 5.5 and gap < 0.3)
                 await p.js(f"{big}.pause()")
+                slider = "document.querySelector('.bg-controls input[aria-label=\"Altura das legendas no vídeo\"]')"
+                if await p.js(f"!!{slider}"):  # draft only: never saved
+                    before = await p.js(live_hash(".bg-preview"))
+                    await p.js(f"(() => {{ const r = {slider}; r.value = 0.3; r.dispatchEvent(new Event('input')); }})()")
+                    await asyncio.sleep(0.4)
+                    check("Clips: mudar a altura das legendas mexe-as na pré-visualização",
+                          await p.js(live_hash(".bg-preview")) != before
+                          and await p.js("document.querySelector('.bg-controls').innerText.includes('Voltar à automática')"))
+                    await p.shot("9e-legendas-altura.png")
+                    check("Clips: 4 estilos de legenda", await p.js("document.querySelectorAll('.sub-styles button').length === 4"))
+                    before = await p.js(live_hash(".bg-preview"))
+                    await p.js("[...document.querySelectorAll('.sub-styles button')].find(b => b.innerText.includes('Caixa')).click()")
+                    await asyncio.sleep(0.4)
+                    styled = await p.js(live_hash(".bg-preview")) != before
+                    colored = "document.querySelectorAll('.cue-list .cue').length"
+                    await p.js("[...document.querySelectorAll('.cue-head-actions button')].find(b => b.innerText.includes('Destacar')).click()")
+                    await asyncio.sleep(1.5)  # draft only: nothing is saved
+                    check("Clips: estilo muda a pré-visualização e 'Destacar palavras' responde",
+                          styled and await p.js("document.querySelector('.studio-foot').innerText.includes('por guardar')"))
+                    await p.shot("9f-estilo-destaque.png")
+                    await p.js("[...document.querySelectorAll('.bg-controls button')].find(b => b.innerText.includes('Voltar à automática')).click()")
                 await p.shot("9d-clip-fundo.png")
-                await p.js("[...document.querySelectorAll('.studio-more summary')].find(s => s.innerText.includes('Fundo')).click()")
+                await p.js("[...document.querySelectorAll('.studio-more summary')].find(s => /Fundo|Tamanho e parte|Imagem e janela|Divisão/.test(s.innerText)).click()")
                 # Facecam: opening it only looks (a detection result may be kept as a cache in the clip).
                 await p.js("[...document.querySelectorAll('.studio-more summary')].find(s => s.innerText.startsWith('Facecam')).click()")
                 for _ in range(20):
@@ -426,6 +477,9 @@ async def main():
             await p.goto(BASE + "/definicoes")
             check("Definições: limiar e pesos editáveis",
                   await p.js("document.querySelectorAll('main input[type=range]').length") == 5)
+            await asyncio.sleep(1.5)
+            check("Definições: mostra o que os valores fariam aos momentos avaliados (sem guardar)",
+                  await p.js("document.querySelector('.eval-card')?.innerText.includes('Bons que ficavam') ?? false"))
             await p.shot("6-definicoes.png")
 
             await p.goto(BASE + "/streamers")

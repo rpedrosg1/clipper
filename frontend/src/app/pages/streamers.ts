@@ -144,7 +144,7 @@ import { PLATFORM_LABEL, errorMessage, formatDateTime, formatRelative } from '..
                     </button>
                   }
                   <button class="btn small" type="button" (click)="openEdit(s)">Editar</button>
-                  <button class="btn small danger" type="button" (click)="remove(s)">Remover</button>
+                  <button class="btn small quiet" type="button" (click)="remove(s)">Remover</button>
                 </div>
               </td>
             </tr>

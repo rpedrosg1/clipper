@@ -109,7 +109,13 @@ def test_detected_moment_keeps_the_category_of_that_moment(session_factory, tmp_
         s.add(lv)
         s.commit()
         sid, lid = st.id, lv.id
-    w = DetectionWorker(session_factory, media_root=tmp_path, bus=LocalEventBus(), config=DetectorConfig())
+    def extract(directory, start, end, out):
+        out.parent.mkdir(parents=True, exist_ok=True)
+        out.write_bytes(b"mp4")
+        return start, end
+
+    w = DetectionWorker(session_factory, media_root=tmp_path, bus=LocalEventBus(), config=DetectorConfig(),
+                        extract=extract, probe=lambda path: 55.0)
     track = _Track(detector=MomentDetector(DetectorConfig()), directory=tmp_path, streamer_id=sid, platform="twitch",
                    name="monty", since=T0)
     run(w._save(lid, track, Moment(T0, T0, T0, 0.6, 0.7, "combined", {})))

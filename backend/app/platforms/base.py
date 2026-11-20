@@ -29,6 +29,7 @@ class LiveStatus:
     viewers: int | None = None
     category_id: str | None = None
     category_name: str | None = None
+    user_id: str | None = None  # the platform's id of the channel, when it sends one
 
 
 class PlatformError(Exception):

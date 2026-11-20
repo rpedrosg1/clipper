@@ -14,6 +14,7 @@ from app.config import get_settings
 from app.db import make_engine, make_session_factory
 from app.detection.scoring import DetectorConfig
 from app.detection.worker import DetectionWorker
+from app.recording.buffer import footage_seconds
 from app.logging_setup import setup_logging
 from app.services.events import make_bus
 from app.services.notifier import DiscordNotifier
@@ -50,6 +51,8 @@ async def main() -> None:
         footage_max_bytes=int(settings.moments_max_total_gb * 1024**3),
         before_seconds=settings.detection_before_seconds,
         after_seconds=settings.detection_after_seconds,
+        probe=lambda path: footage_seconds(path, settings.ffprobe_path),
+        min_footage_seconds=settings.detection_min_footage_seconds,
     )
 
     stop = asyncio.Event()

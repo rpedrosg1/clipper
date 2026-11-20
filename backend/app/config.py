@@ -56,6 +56,7 @@ class Settings(BaseSettings):
     detection_interval_seconds: int = 5
     detection_before_seconds: int = 40           # clip window before the peak
     detection_after_seconds: int = 15            # clip window after the peak
+    detection_min_footage_seconds: int = 40      # a moment with less video than this is dropped (and reported)
     detection_engagement_threshold: float = 0.45
     detection_weight_chat: float = 0.35
     detection_weight_audio: float = 0.4
