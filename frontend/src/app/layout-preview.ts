@@ -57,8 +57,15 @@ export class LayoutPreview implements OnDestroy {
   /** Where the automatic subtitles are centred, as a share of the height (for a slider to start from). */
   autoSubtitleY = output<number>();
   private lastAuto = -1;
+  /** Height chosen for the title (middle, share of the height); null = automatic, above the picture. */
+  titleY = input<number | null>(null);
+  /** Roughly where the automatic title is, as a share of the height. */
+  autoTitleY = output<number>();
+  private lastAutoTitle = -1;
   /** Second of the original video to start at. */
   start = input(0);
+  /** Second of the original video where the big player's clip begins (the clip may be cut). */
+  offset = input(0);
   /** A player showing the same footage: the preview then plays, pauses and seeks with it, frame by frame. */
   follow = input<HTMLVideoElement | null>(null);
   label = input('Pré-visualização do clip');
@@ -77,7 +84,7 @@ export class LayoutPreview implements OnDestroy {
   constructor() {
     effect(() => {
       // redraw when any choice changes, also while paused
-      this.template(); this.cropX(); this.fill(); this.blur(); this.dim(); this.cam(); this.camCorner(); this.camSize(); this.split(); this.title(); this.subtitle(); this.subtitleY(); this.subtitleStyles(); this.subtitleStyle();
+      this.template(); this.cropX(); this.fill(); this.blur(); this.dim(); this.cam(); this.camCorner(); this.camSize(); this.split(); this.title(); this.subtitle(); this.subtitleY(); this.titleY(); this.subtitleStyles(); this.subtitleStyle();
       this.draw();
     });
     effect(() => {
@@ -100,7 +107,8 @@ export class LayoutPreview implements OnDestroy {
     const v = this.video()?.nativeElement;
     if (!v || v.readyState < 1) return;
     v.playbackRate = master.playbackRate;
-    if (Math.abs(v.currentTime - master.currentTime) > (master.paused ? 0.02 : 0.25)) v.currentTime = master.currentTime;
+    const at = master.currentTime + this.offset();
+    if (Math.abs(v.currentTime - at) > (master.paused ? 0.02 : 0.25)) v.currentTime = at;
     if (master.paused && !v.paused) v.pause();
     else if (!master.paused && v.paused) void v.play().catch(() => undefined);
   }
@@ -111,7 +119,7 @@ export class LayoutPreview implements OnDestroy {
     const master = this.follow();
     if (master) {
       this.syncTo(master);
-      v.currentTime = master.currentTime;
+      v.currentTime = master.currentTime + this.offset();
       return;
     }
     v.currentTime = Math.min(this.start(), Math.max(0, v.duration - 0.5));
@@ -155,6 +163,13 @@ export class LayoutPreview implements OnDestroy {
       this.lastAuto = autoY;
       this.autoSubtitleY.emit(autoY);
     }
+    const autoTitle = Math.round(((auto.titleBottom - 50) / 1920) * 100) / 100; // a one-line title, 88 px
+    if (autoTitle !== this.lastAutoTitle) {
+      this.lastAutoTitle = autoTitle;
+      this.autoTitleY.emit(autoTitle);
+    }
+    const titleY = this.titleY();
+    places.titleMiddle = titleY === null ? null : Math.round(titleY * 1920);
     drawClipText(ctx, places, { title: this.title(), subtitle: this.subtitle(), styles: this.subtitleStyles(), style: this.subtitleStyle() }, k);
   }
 

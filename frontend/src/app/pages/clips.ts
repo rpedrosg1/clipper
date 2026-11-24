@@ -197,6 +197,47 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
               </label>
             </div>
 
+            <details class="studio-more cut-panel" open>
+              <summary>Início e fim <small class="muted">{{ cutLabel(c) }}</small></summary>
+              <div class="cut-tune">
+                <div class="cut-bar" aria-hidden="true">
+                  <span class="cut-kept" [style.left.%]="(cutShown(c)[0] / c.source_seconds) * 100"
+                        [style.width.%]="((cutShown(c)[1] - cutShown(c)[0]) / c.source_seconds) * 100"></span>
+                  @if (c.cut_auto) {
+                    <span class="cut-sentence" [style.left.%]="(c.cut_auto[0] / c.source_seconds) * 100" title="Início em frase completa"></span>
+                    <span class="cut-sentence" [style.left.%]="(c.cut_auto[1] / c.source_seconds) * 100" title="Fim em frase completa"></span>
+                  }
+                </div>
+                <label class="format-switch" [class.off]="!!cut()">
+                  <input class="switch" type="checkbox" role="switch" [checked]="autoCut()" [disabled]="!!cut()"
+                         (change)="autoCut.set($any($event.target).checked); saved.set(false)" />
+                  Cortar em frases completas
+                  <small class="muted">{{ cut() ? 'não conta: escolheste o corte à mão'
+                    : !c.cut_auto ? 'depois da primeira transcrição' : autoCut() ? clock(c.cut_auto[0]) + ' a ' + clock(c.cut_auto[1])
+                    : 'desligado: momento inteiro, mesmo a meio de uma frase' }}</small>
+                </label>
+                <label class="field">
+                  <span>Começa aos <small>{{ clock(cutShown(c)[0]) }} do momento</small></span>
+                  <input type="range" min="0" [max]="c.source_seconds" step="0.1" [value]="cutShown(c)[0]"
+                         aria-label="Início do clip" (input)="setCut(c, 0, +$any($event.target).value)" />
+                </label>
+                <label class="field">
+                  <span>Acaba aos <small>{{ clock(cutShown(c)[1]) }} do momento</small></span>
+                  <input type="range" min="0" [max]="c.source_seconds" step="0.1" [value]="cutShown(c)[1]"
+                         aria-label="Fim do clip" (input)="setCut(c, 1, +$any($event.target).value)" />
+                </label>
+                <div class="cut-actions">
+                  <button class="btn small" type="button" title="Usa o instante do vídeo grande" (click)="cutHere(c, 0, video)">Começar aqui</button>
+                  <button class="btn small" type="button" title="Usa o instante do vídeo grande" (click)="cutHere(c, 1, video)">Acabar aqui</button>
+                  @if (cut()) {
+                    <button class="btn small" type="button" (click)="cut.set(null); saved.set(false)">Desfazer o corte à mão</button>
+                  }
+                </div>
+                <p class="muted">Fica com {{ clock(cutShown(c)[1] - cutShown(c)[0]) }} de {{ clock(c.source_seconds) }}. As legendas
+                  acompanham o corte; a mudança vê-se depois de gerar de novo.</p>
+              </div>
+            </details>
+
             <label class="field studio-title">
               <span>Título no topo do vídeo <small>{{ title().length }}/100</small></span>
               <input type="text" maxlength="100" placeholder="Escreve um título curto e com piada" [value]="title()"
@@ -295,6 +336,7 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
               }
             </div>
 
+
             <details class="studio-more" (toggle)="toggleBackground($event, c, video)">
               <summary>{{ template() === 'classic' ? 'Fundo desfocado' : template() === 'gameplay' ? 'Imagem e janela da facecam' : template() === 'split' ? 'Divisão e parte do jogo' : 'Tamanho e parte da imagem' }}</summary>
               <div class="bg-tune">
@@ -303,11 +345,24 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
                                       [cropX]="cropX()" [fill]="fill()" [blur]="blur()" [dim]="dim()" [start]="at.t" [follow]="video"
                                       [cam]="usesCam(template()) ? camBox() : null" [camCorner]="camCorner()" [camSize]="camSize()" [split]="split()"
                                       [title]="title()" [subtitle]="subtitlesOn() ? previewCue().text : ''" [subtitleStyles]="previewCue().styles ?? []"
-                                      [subtitleStyle]="subStyle()" [subtitleY]="subtitleY()"
+                                      [subtitleStyle]="subStyle()" [subtitleY]="subtitleY()" [titleY]="titleY()"
+                                      (autoTitleY)="autoTitleY.set($event)" [offset]="renderedStart(c)" [attr.data-offset]="renderedStart(c)"
                                       (autoSubtitleY)="autoSubY.set($event)"
                                       label="Pré-visualização do clip com estas escolhas" />
                 }
                 <div class="bg-controls">
+                  @if (title().trim()) {
+                    <div class="field">
+                      <span>Altura do título
+                        <small>{{ titleY() === null ? 'automática' : pct(titleY()!) + ' da altura' }}</small></span>
+                      <input type="range" min="0.1" max="0.9" step="0.01" [value]="titleY() ?? autoTitleY()"
+                             aria-label="Altura do título no vídeo"
+                             (input)="titleY.set(+$any($event.target).value); saved.set(false)" />
+                      @if (titleY() !== null) {
+                        <button class="link-btn" type="button" (click)="titleY.set(null); saved.set(false)">Voltar à automática</button>
+                      }
+                    </div>
+                  }
                   @if (subtitlesOn()) {
                     <div class="field">
                       <span>Altura das legendas
@@ -530,7 +585,14 @@ export class ClipsPage implements OnInit {
   protected highlighting = signal(false);
   /** Chosen height of the subtitles (middle, share of the height); null = automatic. */
   protected subtitleY = signal<number | null>(null);
+  /** Part of the moment video chosen by hand (M10); null = the automatic cut on complete sentences. */
+  protected cut = signal<[number, number] | null>(null);
   protected autoSubY = signal(0.75);
+  /** Chosen height of the title (middle, share of the height); null = automatic, above the picture. */
+  protected titleY = signal<number | null>(null);
+  protected autoTitleY = signal(0.2);
+  /** Start and end on complete sentences (the cut found on the first transcription). */
+  protected autoCut = signal(true);
   /** Text shown in the preview: the subtitle being said, else the next one, so its place can be judged. */
   protected previewCue = computed(() => {
     const t = this.videoTime();
@@ -572,6 +634,9 @@ export class ClipsPage implements OnInit {
       this.camSize() !== c.cam_size ||
       this.split() !== c.split ||
       this.subtitleY() !== c.subtitle_y ||
+      this.titleY() !== c.title_y ||
+      this.autoCut() !== c.auto_cut ||
+      JSON.stringify(this.cut()) !== JSON.stringify(c.cut) ||
       this.subStyle() !== c.subtitle_style ||
       this.blur() !== c.background_blur ||
       this.dim() !== c.background_dim ||
@@ -671,7 +736,10 @@ export class ClipsPage implements OnInit {
         cam_size: this.camSize(),
         split: this.split(),
         subtitle_y: this.subtitleY(),
+        title_y: this.titleY(),
+        auto_cut: this.autoCut(),
         subtitle_style: this.subStyle(),
+        cut: this.cut(),
         background_blur: this.blur(),
         background_dim: this.dim(),
         ...(c.subtitles || this.cues().length
@@ -801,6 +869,29 @@ export class ClipsPage implements OnInit {
     this.selected.set(cue.key);
     this.reveal(cue.key);
     setTimeout(() => document.querySelector<HTMLInputElement>(`#cue-${cue.key} .cue-text input`)?.focus());
+  }
+
+  // ------------------------------------------------------------ start and end (M10)
+  private static readonly MIN_CUT = 5;
+  /** Where the video in the big player begins in the moment video (the cut it was made with). */
+  protected renderedStart = (c: Clip) => (c.cut ?? (c.auto_cut ? c.cut_auto : null) ?? [0])[0];
+  protected cutShown = (c: Clip): [number, number] =>
+    this.cut() ?? (this.autoCut() ? c.cut_auto : null) ?? [0, c.source_seconds];
+  protected cutLabel(c: Clip): string {
+    if (this.cut()) return 'ajustado à mão';
+    return this.autoCut() && c.cut_auto ? 'em frases completas' : 'momento inteiro';
+  }
+  protected setCut(c: Clip, side: 0 | 1, value: number): void {
+    const [start, end] = this.cutShown(c);
+    const min = ClipsPage.MIN_CUT;
+    const next: [number, number] = side === 0
+      ? [Math.max(0, Math.min(value, end - min)), end]
+      : [start, Math.min(c.source_seconds, Math.max(value, start + min))];
+    this.cut.set([Math.round(next[0] * 10) / 10, Math.round(next[1] * 10) / 10]);
+    this.saved.set(false);
+  }
+  protected cutHere(c: Clip, side: 0 | 1, video: HTMLVideoElement): void {
+    this.setCut(c, side, this.renderedStart(c) + video.currentTime);
   }
 
   protected videoNow = (video: HTMLVideoElement) => Math.round(video.currentTime * 100) / 100;
@@ -1016,6 +1107,9 @@ export class ClipsPage implements OnInit {
     this.camSize.set(c.cam_size);
     this.split.set(c.split);
     this.subtitleY.set(c.subtitle_y);
+    this.titleY.set(c.title_y);
+    this.autoCut.set(c.auto_cut);
+    this.cut.set(c.cut);
     this.subStyle.set(c.subtitle_style);
     this.blur.set(c.background_blur);
     this.dim.set(c.background_dim);

@@ -96,7 +96,7 @@ export class Api {
   };
   reviewClip = (id: string, status: 'READY_FOR_REVIEW' | 'APPROVED' | 'REJECTED') =>
     firstValueFrom(this.http.patch<Clip>(`/api/clips/${id}`, { status }));
-  saveClipTexts = (id: string, texts: { title: string; caption: string; hashtags: string; background_blur: number; background_dim: number; subtitles?: ClipCue[]; subtitle_y: number | null; subtitle_style: SubtitleStyle } & ClipFormat) =>
+  saveClipTexts = (id: string, texts: { title: string; caption: string; hashtags: string; background_blur: number; background_dim: number; subtitles?: ClipCue[]; subtitle_y: number | null; title_y: number | null; subtitle_style: SubtitleStyle; cut: [number, number] | null } & ClipFormat) =>
     firstValueFrom(this.http.patch<Clip>(`/api/clips/${id}`, texts));
   highlightWords = (cues: { text: string; styles?: WordStyle[] }[], color: WordColor) =>
     firstValueFrom(this.http.post<{ styles: WordStyle[][] }>('/api/clips/highlight-words', { cues, color }));

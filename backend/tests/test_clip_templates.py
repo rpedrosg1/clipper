@@ -93,9 +93,9 @@ def test_worker_gives_the_renderer_the_format_of_the_clip(session_factory, tmp_p
 
 
 # ---------------------------------------------------------------------- api
-def test_a_clip_is_classic_with_subtitles_unless_chosen_otherwise(client, session_factory, media):  # noqa: F811
+def test_a_clip_is_split_screen_with_subtitles_unless_chosen_otherwise(client, session_factory, media):  # noqa: F811
     c = request_clip(client, make_moment(session_factory, media)).json()
-    assert (c["template"], c["subtitles_enabled"], c["crop_x"]) == ("classic", True, 0.5)
+    assert (c["template"], c["subtitles_enabled"], c["crop_x"]) == ("split", True, 0.5)
 
 
 def test_the_format_is_chosen_when_asking_for_the_clip(client, session_factory, media):  # noqa: F811
@@ -113,7 +113,7 @@ def test_invalid_formats_are_refused(client, session_factory, media, body):  # n
 def test_asking_again_does_not_change_an_existing_clip(client, session_factory, media):  # noqa: F811
     moment = make_moment(session_factory, media)
     request_clip(client, moment)
-    assert client.post(f"/api/moments/{moment}/clip", json={"template": "fullscreen"}).json()["template"] == "classic"
+    assert client.post(f"/api/moments/{moment}/clip", json={"template": "fullscreen"}).json()["template"] == "split"
 
 
 def test_the_format_can_be_changed_in_the_editor(client, session_factory, media):  # noqa: F811
@@ -122,7 +122,7 @@ def test_the_format_can_be_changed_in_the_editor(client, session_factory, media)
     assert (c["template"], c["subtitles_enabled"], c["crop_x"]) == ("fullscreen", False, 0.8)
     assert client.patch(f"/api/clips/{cid}", json={"template": "nope"}).status_code == 422
     with session_factory() as s:
-        assert s.get(Clip, uuid.UUID(cid)).template_options == {"crop_x": 0.8, "fill": 1.0}
+        assert s.get(Clip, uuid.UUID(cid)).template_options == {"crop_x": 0.8, "fill": 1.0, "auto_cut": True, "split": 0.35}
 
 
 @needs_ffmpeg

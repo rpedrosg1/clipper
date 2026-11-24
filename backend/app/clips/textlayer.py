@@ -195,25 +195,28 @@ def draw_subtitle(image: Image.Image, cue: Cue, top: int, fonts: Fonts, middle: 
     _draw_lines(image, lines, size, top, fonts, look.bold, look)
 
 
-def draw_title(image: Image.Image, title: str, bottom: int, fonts: Fonts) -> None:
+def draw_title(image: Image.Image, title: str, bottom: int, fonts: Fonts, middle: int | None = None) -> None:
+    """Ending at `bottom`, or centred on `middle` when the height was chosen in the editor."""
     words = split_runs(title)
     if not words:
         return
     length = len(title)
     size = 88 if length <= 24 else 76 if length <= 48 else 62
     lines = _lines(words, size, fonts, True, TEXT_WIDTH)
-    _draw_lines(image, lines, size, max(0, bottom - _height(lines, size)), fonts, True)
+    height = _height(lines, size)
+    top = bottom - height if middle is None else min(image.height - height, middle - height // 2)
+    _draw_lines(image, lines, size, max(0, top), fonts, True)
 
 
 def build_text_layer(cues: list[Cue], title: str | None, top: int, title_y: int, duration: float, folder: Path,
                      fonts: Fonts, width: int = 1080, height: int = 1920, subtitle_middle: int | None = None,
-                     subtitle_style: str = "classic") -> Path:
+                     subtitle_style: str = "classic", title_middle: int | None = None) -> Path:
     """One image per stretch of the clip, listed for ffmpeg's concat reader. Returns the list."""
     folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
     base = Image.new("RGBA", (width, height), (0, 0, 0, 0))
     if title:
-        draw_title(base, title, title_y, fonts)
+        draw_title(base, title, title_y, fonts, title_middle)
     base.save(folder / "base.png", compress_level=1)
     points = sorted({0.0, duration, *(min(max(t, 0.0), duration) for c in cues for t in (c.start, c.end))})
     entries: list[str] = []

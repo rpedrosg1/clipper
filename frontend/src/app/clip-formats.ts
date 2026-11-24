@@ -8,13 +8,14 @@ export interface ClipFormat {
   cam_corner: CamCorner; // Gameplay Focus: where the facecam window goes
   cam_size: number; // and its width, as a share of the clip width
   split: number; // Split Screen: share of the height for the facecam, on top
+  auto_cut: boolean; // start and end on complete sentences (off: the whole moment)
 }
 
 export const CLIP_TEMPLATES: { id: ClipTemplate; label: string; hint: string }[] = [
+  { id: 'split', label: 'Split Screen', hint: 'A facecam em cima e o jogo em baixo.' },
   { id: 'classic', label: 'Classic', hint: 'Imagem inteira ao centro, com fundo desfocado.' },
   { id: 'fullscreen', label: 'Full Screen', hint: 'Enche o ecrã com uma parte da imagem.' },
   { id: 'gameplay', label: 'Gameplay Focus', hint: 'O jogo em grande e a facecam numa janela pequena.' },
-  { id: 'split', label: 'Split Screen', hint: 'A facecam em cima e o jogo em baixo.' },
 ];
 
 export const CAM_CORNERS: { id: CamCorner; label: string; arrow: string }[] = [
@@ -40,9 +41,10 @@ export function visibleWidth(fill: number): number {
 
 export const templateLabel = (id: ClipTemplate) => CLIP_TEMPLATES.find((t) => t.id === id)?.label ?? id;
 
-const KEY = 'clipper.clip.format';
+const KEY = 'clipper.clip.format.v2'; // v2: Split Screen became the default (the old remembered choice is dropped once)
 const DEFAULT_FORMAT: ClipFormat = {
-  template: 'classic', subtitles_enabled: true, crop_x: 0.5, fill: 1, cam_corner: DEFAULT_CORNER, cam_size: DEFAULT_CAM_SIZE, split: DEFAULT_SPLIT,
+  template: 'split', subtitles_enabled: true, crop_x: 0.5, fill: 1, cam_corner: DEFAULT_CORNER, cam_size: DEFAULT_CAM_SIZE, split: DEFAULT_SPLIT,
+  auto_cut: true,
 };
 
 export function lastClipFormat(): ClipFormat {
@@ -56,6 +58,7 @@ export function lastClipFormat(): ClipFormat {
       cam_corner: CAM_CORNERS.some((c) => c.id === saved.cam_corner) ? saved.cam_corner : DEFAULT_CORNER,
       cam_size: typeof saved.cam_size === 'number' ? saved.cam_size : DEFAULT_CAM_SIZE,
       split: typeof saved.split === 'number' ? saved.split : DEFAULT_SPLIT,
+      auto_cut: saved.auto_cut !== false,
     };
   } catch {
     return { ...DEFAULT_FORMAT };
@@ -174,6 +177,7 @@ export interface TextPlaces {
   subtitleTop: number; // automatic place: the subtitles start here
   subtitleMiddle: number | null; // or are centred on this line (chosen by hand, or the Split Screen seam)
   titleBottom: number; // the title ends here
+  titleMiddle?: number | null; // or is centred on this line (chosen by hand)
 }
 
 /** Where title and subtitles go, as `text_positions` and `subtitle_middle` in templates.py. */
@@ -275,7 +279,8 @@ export function drawClipText(ctx: CanvasRenderingContext2D, places: TextPlaces, 
   if (text.title.trim()) {
     const size = text.title.length <= 24 ? 88 : text.title.length <= 48 ? 76 : 62;
     const words = text.title.split(/\s+/).filter(Boolean).map((t) => ({ text: t, color: '#FFFFFF', bold: true, big: false }));
-    paint(words, size, null, null, places.titleBottom, 1, false);
+    const middle = places.titleMiddle ?? null;
+    paint(words, size, null, middle, middle === null ? places.titleBottom : null, 1, false);
   }
   if (text.subtitle.trim()) {
     const look = SUBTITLE_LOOKS.find((l) => l.id === text.style) ?? SUBTITLE_LOOKS[0];

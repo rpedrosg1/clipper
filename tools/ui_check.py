@@ -328,6 +328,9 @@ async def main():
                 await asyncio.sleep(1.5)
                 check("Gerar clip: janela de formato com os 4 formatos",
                       await p.js("document.querySelectorAll('dialog.format-picker .format-choice').length === 4"))
+                check("Gerar clip: Split Screen em primeiro e interruptor 'Cortar em frases completas'",
+                      await p.js("document.querySelector('dialog.format-picker .format-choice').innerText.includes('Split Screen')")
+                      and await p.js("document.querySelector('dialog.format-picker').innerText.includes('Cortar em frases completas')"))
                 t0 = await p.js(live_time(".format-preview"))
                 await asyncio.sleep(1)
                 check("Gerar clip: pré-visualização em vídeo a tocar",
@@ -389,14 +392,38 @@ async def main():
                 await p.js(f"(() => {{ const v = {big}; v.pause(); v.currentTime = 5; }})()")
                 await asyncio.sleep(1.5)
                 at = await p.js(live_time(".bg-preview"))
+                offset = await p.js("+(document.querySelector('.bg-preview').dataset.offset || 0)")  # clip cut (M10)
                 check(f"Clips: pré-visualização no mesmo instante do vídeo grande, em pausa ({at:.2f} s)",
-                      await p.js(live_drawn(".bg-preview")) and abs(at - 5) < 0.05)
+                      await p.js(live_drawn(".bg-preview")) and abs(at - 5 - offset) < 0.05)
                 await p.js(f"(() => {{ const v = {big}; v.muted = true; return v.play(); }})()")  # muted: no click in headless
                 await asyncio.sleep(1.5)
-                gap = await p.js(f"Math.abs({big}.currentTime - document.querySelector('.bg-preview video').currentTime)")
+                gap = await p.js(f"Math.abs({big}.currentTime + {offset} - document.querySelector('.bg-preview video').currentTime)")
                 check(f"Clips: pré-visualização toca com o vídeo grande (diferença {gap:.2f} s)",
-                      await p.js(live_time(".bg-preview")) > 5.5 and gap < 0.3)
+                      await p.js(live_time(".bg-preview")) > 5.5 + offset and gap < 0.3)
                 await p.js(f"{big}.pause()")
+                # start and end (M10): draft only, never saved
+                cut_panel = "document.querySelector('.cut-tune')"
+                check("Clips: painel Início e fim aberto, com início, fim, duração e 'Cortar em frases completas'",
+                      await p.js("document.querySelector('details.cut-panel').open")
+                      and await p.js(f"{cut_panel}.querySelectorAll('input[type=range]').length === 2 && {cut_panel}.innerText.includes('Fica com')")
+                      and await p.js(f"{cut_panel}.innerText.includes('Cortar em frases completas')"))
+                await p.js(f"(() => {{ const r = {cut_panel}.querySelector('input[aria-label=\"Início do clip\"]'); r.value = 3; r.dispatchEvent(new Event('input')); }})()")
+                await asyncio.sleep(0.3)
+                check("Clips: mexer no início marca o corte como ajustado à mão (sem guardar)",
+                      await p.js("[...document.querySelectorAll('.studio-more summary')].some(s => s.innerText.includes('ajustado à mão'))")
+                      and await p.js(f"{cut_panel}.innerText.includes('Desfazer o corte à mão')"))
+                await p.shot("9g-inicio-fim.png")
+                title_slider = "document.querySelector('.bg-controls input[aria-label=\"Altura do título no vídeo\"]')"
+                if not await p.js(f"!!{title_slider}"):  # a title in the draft only, so the slider shows
+                    await p.js("(() => { const i = document.querySelector('.studio-title input'); i.value = 'Teste do título'; i.dispatchEvent(new Event('input')); })()")
+                    await asyncio.sleep(0.4)
+                if await p.js(f"!!{title_slider}"):  # draft only: never saved
+                    before = await p.js(live_hash(".bg-preview"))
+                    await p.js(f"(() => {{ const r = {title_slider}; r.value = 0.5; r.dispatchEvent(new Event('input')); }})()")
+                    await asyncio.sleep(0.4)
+                    check("Clips: mudar a altura do título mexe-o na pré-visualização",
+                          await p.js(live_hash(".bg-preview")) != before)
+                    await p.shot("9h-titulo-altura.png")
                 slider = "document.querySelector('.bg-controls input[aria-label=\"Altura das legendas no vídeo\"]')"
                 if await p.js(f"!!{slider}"):  # draft only: never saved
                     before = await p.js(live_hash(".bg-preview"))

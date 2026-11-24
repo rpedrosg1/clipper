@@ -8,6 +8,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 
+from app.clips.cut import sentence_cut, shift_words
 from app.clips.suggestions import suggest_hashtags, suggest_title
 from app.clips.subtitles import Cue, Transcript, cue_dict, group_cues
 from app.clips.templates import (CLASSIC, subtitle_middle, DEFAULT_CAM_SIZE, DEFAULT_CORNER, DEFAULT_SPLIT, GAMEPLAY, SPLIT, cam_window,
@@ -49,6 +50,7 @@ class RenderResult:
     subtitle_error: str | None = None
     title: str | None = None  # suggested on the first transcription
     hashtags: str | None = None
+    cut: tuple[float, float] | None = None  # found on the first transcription (seconds of the moment video)
 
 
 @dataclass(frozen=True)
@@ -73,6 +75,9 @@ class ClipJob:
     split: float = DEFAULT_SPLIT  # Split Screen: share of the height for the facecam
     subtitle_y: float | None = None  # chosen height of the subtitles (middle, share of height); None = automatic
     subtitle_style: str = "classic"  # one of textlayer.SUBTITLE_STYLES
+    cut: tuple[float, float] | None = None  # part of the moment video to use; None = found on transcription (M10)
+    auto_cut: bool = True  # off: the transcription still suggests a cut, but the whole moment is used
+    title_y: float | None = None  # chosen height of the title (middle, share of height); None = automatic
 
 
 def _or(value: int | None, default: int) -> int:
@@ -124,7 +129,7 @@ def render_vertical(source: Path, out: Path, cfg: RenderConfig | None = None, te
                     blur: int | None = None, dim: int | None = None, template: str = CLASSIC,
                     crop_x: float = 0.5, fill: float = 1.0, cam: dict | None = None,
                     cam_corner: str = DEFAULT_CORNER, cam_size: float = DEFAULT_CAM_SIZE,
-                    split: float = DEFAULT_SPLIT) -> RenderResult:
+                    split: float = DEFAULT_SPLIT, cut: tuple[float, float] | None = None) -> RenderResult:
     """Render to a temporary file and move it into place only once it is known to be good."""
     cfg = cfg or RenderConfig()
     source, out = Path(source), Path(out)
@@ -135,7 +140,8 @@ def render_vertical(source: Path, out: Path, cfg: RenderConfig | None = None, te
     out.parent.mkdir(parents=True, exist_ok=True)
     part = out.with_suffix(".part.mp4")
     cmd = [
-        cfg.ffmpeg, "-y", "-hide_banner", "-nostats", "-loglevel", "error", "-i", str(source),
+        cfg.ffmpeg, "-y", "-hide_banner", "-nostats", "-loglevel", "error",
+        *(["-ss", f"{cut[0]:.3f}", "-t", f"{cut[1] - cut[0]:.3f}"] if cut else []), "-i", str(source),
         *(["-f", "concat", "-safe", "0", "-i", str(text_layer)] if text_layer else []),
         "-filter_complex", template_filter(template, cfg.width, cfg.height, bool(text_layer),
                                            _or(blur, cfg.background_blur), _or(dim, cfg.background_dim), crop_x, fill,
@@ -166,26 +172,32 @@ def make_clip(source: Path, out: Path, cfg: RenderConfig | None = None,
     source, out = Path(source), Path(out)
     cues: list[Cue] = []
     extra: dict = {}
+    cut = job.cut
     if job.cues is not None:  # saved (possibly corrected by the user): never overwritten by a new transcription
         cues = [Cue(float(c["start"]), float(c["end"]), c["text"], tuple(c.get("styles") or [])) for c in job.cues]
         extra = {"language": job.language, "cues": job.cues}
     elif transcribe is not None:
         try:
             transcript = transcribe(source)
-            cues = group_cues(transcript.words)
-            extra = {"language": transcript.language, "cues": [cue_dict(c) for c in cues]}
+            if cut is None:  # first time: start and end on complete sentences
+                found = sentence_cut(transcript.words, job.peak_seconds, _probe(source, cfg).duration_seconds)
+                extra["cut"] = found
+                cut = found if job.auto_cut else None
+            cues = group_cues(shift_words(transcript.words, *cut) if cut else transcript.words)
+            extra.update(language=transcript.language, cues=[cue_dict(c) for c in cues])
         except Exception as exc:
             extra = {"subtitle_error": f"{type(exc).__name__}: {exc}"[:300]}
             log.warning("subtitles failed", extra={"clip": out.stem, "error": extra["subtitle_error"]})
         if job.streamer:
             said = [cue_dict(c) for c in cues]
+            peak = job.peak_seconds - (cut[0] if cut else 0)
             extra["hashtags"] = suggest_hashtags(job.streamer, job.category, said, cfg.game_aliases)
             if not job.title:
-                extra["title"] = suggest_title(said, job.peak_seconds, job.streamer, job.category, cfg.game_aliases)
+                extra["title"] = suggest_title(said, peak, job.streamer, job.category, cfg.game_aliases)
     title = job.title or extra.get("title")
     look = {"blur": job.background_blur, "dim": job.background_dim, "template": job.template, "crop_x": job.crop_x,
             "fill": job.fill, "cam": job.cam, "cam_corner": job.cam_corner, "cam_size": job.cam_size,
-            "split": job.split}
+            "split": job.split, "cut": cut}
     shown = cues if job.show_subtitles else []
     if not shown and not title:
         return replace(render_vertical(source, out, cfg, **look), **extra)
@@ -196,8 +208,10 @@ def make_clip(source: Path, out: Path, cfg: RenderConfig | None = None,
         top, title_y = text_positions(job.template, size.width, size.height, cfg.width, cfg.height, job.fill,
                                       job.split if job.template == SPLIT and job.cam else None)
         middle = subtitle_middle(job.template, job.split, bool(job.cam), job.subtitle_y, cfg.height)
-        layer = build_text_layer(shown, title, top, title_y, size.duration_seconds, folder, cfg.fonts,
-                                 cfg.width, cfg.height, middle, job.subtitle_style)
+        length = cut[1] - cut[0] if cut else size.duration_seconds
+        title_middle = round(job.title_y * cfg.height) if job.title_y is not None else None
+        layer = build_text_layer(shown, title, top, title_y, length, folder, cfg.fonts,
+                                 cfg.width, cfg.height, middle, job.subtitle_style, title_middle)
         return replace(render_vertical(source, out, cfg, text_layer=layer, **look), **extra)
     finally:
         shutil.rmtree(folder, ignore_errors=True)

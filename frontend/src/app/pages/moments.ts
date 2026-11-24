@@ -368,6 +368,11 @@ function savedSort(): MomentSort {
                      (change)="changeFormat({ subtitles_enabled: $any($event.target).checked })" />
               Legendas no vídeo
             </label>
+            <label class="format-switch" title="Desligado: o clip fica com o momento inteiro, mesmo a meio de uma frase. Podes mudar no editor.">
+              <input class="switch" type="checkbox" role="switch" [checked]="format().auto_cut"
+                     (change)="changeFormat({ auto_cut: $any($event.target).checked })" />
+              Cortar em frases completas
+            </label>
             <button class="btn primary" type="button" [disabled]="requesting().has(m.id)" (click)="confirmFormat(m)">Gerar clip</button>
           </div>
         </div>

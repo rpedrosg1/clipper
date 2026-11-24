@@ -26,7 +26,7 @@ Ler antes de começar qualquer item e atualizar no fim de cada um.
 | M7 | Chat mais rico e clips criados na Twitch | Feito e validado (só registo) |
 | M8 | Publicação no YouTube, com contas PT e Global | Por fazer, depende das contas |
 | M9 | Publicação no TikTok, com contas PT e Global | Por fazer, depende das contas |
-| M10 | Transcrição na pontuação e cortes em frases completas | Por fazer |
+| M10 | Transcrição na pontuação e cortes em frases completas | **Cortes feitos (2026-11-20), à espera de validação**; pontuação por fazer |
 | M11 | Interruptor geral para pausar e retomar as gravações | Feito e validado |
 
 Para mais tarde, só se os dados o justificarem: deteção de gritos e gargalhadas, pontuação aprendida
@@ -74,6 +74,20 @@ TIKTOK_CLIENT_SECRET=
 ```
 
 `YOUTUBE_API_KEY` continua a servir só para ler dados públicos e não permite publicar.
+
+**Google (documentação lida a 2026-11-20).** Cliente OAuth do tipo "Web application"; `http://localhost:8080` é
+aceite como endereço de retorno ("For testing, you can specify URIs that refer to the local machine"). O segredo só
+se vê ao criar o cliente. Estado "Testing": até 100 utilizadores de teste e a autorização expira ao fim de 7 dias.
+"In production" sem verificação: ecrã de aviso e limite de 100 utilizadores no total, suficiente aqui. O tipo
+"Personal" só aceita a conta que criou o projeto. `videos.insert` custa 1 unidade do balde de envios (100 por dia) e
+os projetos não verificados já não ficam limitados a privado. Por confirmar nos docs: se `youtube.upload` é um
+âmbito "sensitive" e como se escolhe o canal de marca no consentimento.
+
+**TikTok (documentação lida a 2026-11-20).** O endereço de retorno tem de começar por `https` (nada dito sobre
+localhost). O site, os Termos e a Política de Privacidade têm de ser URLs verificados para usar a Content Posting API,
+também na sandbox. FILE_UPLOAD (enviar o ficheiro da nossa máquina) não exige servidor público; o `upload_url` vale
+1 hora; partes de 5 a 64 MB, ficheiros com menos de 5 MB vão inteiros. A caixa de entrada aceita até 5 envios
+pendentes por 24 h. Sandbox: até 10 contas alvo. Por confirmar: se `video.upload` funciona na sandbox sem revisão.
 Os endereços de retorno de cada app são definidos em M8 e M9, depois de confirmados na documentação.
 
 ## Itens
@@ -207,6 +221,17 @@ Confirmar se este caminho aceita o envio a partir da nossa máquina e que endere
 
 Usar a transcrição nos melhores candidatos (expressões fortes, se o clip se percebe sozinho) e ajustar início e fim
 a frases completas, em vez de usar sempre 40 s antes e 15 s depois.
+
+Feito (2026-11-20), primeira parte: na primeira transcrição o clip começa na frase seguinte se o vídeo começar a meio
+de uma (minúscula, ou palavra a menos de 0,6 s do início; no máximo 12 s) e acaba na última frase completa depois do
+pico (pelo menos 3 s depois) se acabar a meio de uma. Mantém sempre 5 s antes do pico. Só corta: fora da janela de
+55 s já não há vídeo. Painel "Início e fim" no editor; as legendas mudam com o corte. Clips antigos ficam inteiros.
+Por fazer: transcrição na pontuação (pesa no CPU; só nos melhores candidatos).
+
+Ajustes pedidos (2026-11-21): o corte em frases é opcional ("Cortar em frases completas" ao gerar e no editor;
+desligado = momento inteiro; o corte sugerido fica guardado para o ligar sem transcrever). O painel "Início e fim"
+está aberto e logo abaixo do formato, com uma barra do que fica. Altura do título escolhida à mão (`title_y`, como
+`subtitle_y`). Split Screen é o primeiro formato e o de defeito (a escolha lembrada no browser foi reposta uma vez).
 
 ### M11. Pausar as gravações
 

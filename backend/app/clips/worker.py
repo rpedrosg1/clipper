@@ -24,6 +24,16 @@ HEARTBEAT_KEY = "clips:heartbeat"
 HEARTBEAT_SECONDS = 15  # also while rendering, which takes longer than the "alive" limit
 
 
+def chosen_cut(options: dict, transcribing: bool = False) -> tuple[float, float] | None:
+    """The part of the moment video to use: the user's cut, else the automatic one (when on), else all of it.
+
+    A new transcription finds the automatic cut again (None), but never replaces one chosen by hand.
+    """
+    auto = options.get("auto_cut", True) and not transcribing
+    cut = options.get("cut") or (options.get("cut_auto") if auto else None)
+    return (float(cut[0]), float(cut[1])) if cut else None
+
+
 class ClipWorker:
     def __init__(self, session_factory, media_root, render: Callable[[Path, Path, ClipJob], RenderResult], bus=None,
                  notifier=None, dashboard_url: str = "", detect: Callable[[Path], Detection] | None = None):
@@ -89,7 +99,9 @@ class ClipWorker:
                           cam_corner=options.get("cam_corner", DEFAULT_CORNER),
                           cam_size=options.get("cam_size", DEFAULT_CAM_SIZE),
                           split=options.get("split", DEFAULT_SPLIT), subtitle_y=options.get("subtitle_y"),
-                          subtitle_style=options.get("subtitle_style", "classic"))
+                          subtitle_style=options.get("subtitle_style", "classic"),
+                          title_y=options.get("title_y"), auto_cut=options.get("auto_cut", True),
+                          cut=chosen_cut(options, transcribing=cues is None))
             s.commit()
             return clip.id, source, job, cam_source == "unknown"
 
@@ -141,6 +153,8 @@ class ClipWorker:
             clip.subtitle_error = result.subtitle_error
             clip.title = clip.title or result.title  # what the user wrote always stays
             clip.hashtags = clip.hashtags or result.hashtags
+            if result.cut is not None:
+                clip.template_options = {**(clip.template_options or {}), "cut_auto": list(result.cut)}
             clip.rendered_at = now
             clip.reviewed_at = None
             s.commit()

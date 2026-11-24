@@ -64,8 +64,9 @@ class CueOut(BaseModel):  # what is stored must always be readable: validation i
 
 
 class ClipRequest(BaseModel):
-    template: Template = "classic"
+    template: Template = "split"
     subtitles_enabled: bool = True
+    auto_cut: bool = True
     crop_x: float = Field(default=0.5, **CROP)
     fill: float = Field(default=1.0, **CROP)
     cam_corner: Corner = DEFAULT_CORNER
@@ -132,7 +133,12 @@ class ClipOut(BaseModel):
     cam_size: float
     split: float
     subtitle_y: float | None
+    title_y: float | None
     subtitle_style: str
+    cut: list[float] | None  # chosen by hand (seconds of the moment video)
+    cut_auto: list[float] | None  # found on complete sentences at the first transcription
+    auto_cut: bool  # off: the whole moment is used unless a cut was chosen by hand
+    source_seconds: float  # length of the moment video
     created_at: datetime
     rendered_at: datetime | None
     reviewed_at: datetime | None
@@ -154,7 +160,51 @@ class ClipUpdate(BaseModel):
     cam_size: float | None = Field(default=None, **CAM_SIZE)
     split: float | None = Field(default=None, **SPLIT_SHARE)
     subtitle_y: float | None = Field(default=None, **SUBTITLE_Y)  # sent as null: back to automatic
+    title_y: float | None = Field(default=None, **SUBTITLE_Y)  # sent as null: back to automatic
     subtitle_style: SubtitleStyle | None = None
+    cut: tuple[float, float] | None = None  # sent as null: back to the automatic cut
+    auto_cut: bool | None = None
+
+
+MIN_CUT_SECONDS = 5
+
+
+def _source_seconds(e: DetectedEvent) -> float:
+    return round((e.window_end - e.window_start).total_seconds(), 2)
+
+
+def _cut_now(options: dict) -> list[float] | None:
+    """The cut the clip is made with (as `chosen_cut` in the worker)."""
+    return options.get("cut") or (options.get("cut_auto") if options.get("auto_cut", True) else None)
+
+
+def _apply_cut(clip: Clip, e: DetectedEvent, fields: set[str], cut: tuple[float, float] | None,
+               auto_cut: bool | None) -> None:
+    """Save the cut and move the subtitles with the picture; those left outside the new cut go away."""
+    options = dict(clip.template_options or {})
+    before = (_cut_now(options) or [0.0])[0]
+    if auto_cut is not None:
+        options["auto_cut"] = auto_cut
+    if "cut" in fields and cut is None:
+        options.pop("cut", None)
+    elif "cut" in fields:
+        start, end = cut
+        if start < 0 or end > _source_seconds(e) + 0.5 or end - start < MIN_CUT_SECONDS:
+            raise HTTPException(422, f"O corte tem de ficar dentro do vídeo do momento e ter pelo menos "
+                                     f"{MIN_CUT_SECONDS} s")
+        options["cut"] = [round(start, 2), round(end, 2)]
+    clip.template_options = options
+    cut_now = _cut_now(options)
+    after = cut_now[0] if cut_now else 0.0
+    length = (cut_now[1] - cut_now[0]) if cut_now else _source_seconds(e)
+    if clip.subtitle_cues and after != before:
+        moved = []
+        for c in clip.subtitle_cues:
+            start, end = c["start"] + before - after, c["end"] + before - after
+            if end <= 0 or start >= length:
+                continue
+            moved.append({**c, "start": round(max(0.0, start), 3), "end": round(min(length, end), 3)})
+        clip.subtitle_cues = moved
 
 
 def _clean_cues(cues: list[CueBody], duration: float | None) -> list[dict]:
@@ -192,7 +242,11 @@ def _out(c: Clip, st: Streamer, e: DetectedEvent) -> ClipOut:
         cam_size=(c.template_options or {}).get("cam_size", DEFAULT_CAM_SIZE),
         split=(c.template_options or {}).get("split", DEFAULT_SPLIT),
         subtitle_y=(c.template_options or {}).get("subtitle_y"),
-        subtitle_style=(c.template_options or {}).get("subtitle_style", "classic"), created_at=c.created_at,
+        title_y=(c.template_options or {}).get("title_y"),
+        auto_cut=(c.template_options or {}).get("auto_cut", True),
+        subtitle_style=(c.template_options or {}).get("subtitle_style", "classic"),
+        cut=(c.template_options or {}).get("cut"), cut_auto=(c.template_options or {}).get("cut_auto"),
+        source_seconds=_source_seconds(e), created_at=c.created_at,
         rendered_at=c.rendered_at, reviewed_at=c.reviewed_at,
     )
 
@@ -244,7 +298,7 @@ def request_clip(moment_id: uuid.UUID, request: Request, response: Response, bod
     if body is not None or existing is None:
         chosen = body or ClipRequest()
         clip.template, clip.subtitles_enabled = chosen.template, chosen.subtitles_enabled
-        clip.template_options = {"crop_x": chosen.crop_x, "fill": chosen.fill}
+        clip.template_options = {"crop_x": chosen.crop_x, "fill": chosen.fill, "auto_cut": chosen.auto_cut}
         if chosen.template == "gameplay":
             clip.template_options |= {"cam_corner": chosen.cam_corner, "cam_size": chosen.cam_size}
         if chosen.template == "split":
@@ -297,15 +351,19 @@ def update_clip(clip_id: uuid.UUID, body: ClipUpdate, session: Session = Depends
         clip.template = body.template
     if body.subtitles_enabled is not None:
         clip.subtitles_enabled = body.subtitles_enabled
-    if "subtitle_y" in body.model_fields_set:
-        options = {k: v for k, v in (clip.template_options or {}).items() if k != "subtitle_y"}
-        clip.template_options = options if body.subtitle_y is None else {**options, "subtitle_y": body.subtitle_y}
+    for height in ("subtitle_y", "title_y"):  # null: back to the automatic place
+        if height in body.model_fields_set:
+            options = {k: v for k, v in (clip.template_options or {}).items() if k != height}
+            value = getattr(body, height)
+            clip.template_options = options if value is None else {**options, height: value}
     for option in ("crop_x", "fill", "cam_corner", "cam_size", "split", "subtitle_style"):
         if getattr(body, option) is not None:
             clip.template_options = {**(clip.template_options or {}), option: getattr(body, option)}
     if body.subtitles is not None:
         clip.subtitle_cues = _clean_cues(body.subtitles, clip.duration_seconds)
         clip.subtitle_error = None
+    if body.model_fields_set & {"cut", "auto_cut"}:  # after the subtitles: those are in the time of the clip as it was
+        _apply_cut(clip, e, body.model_fields_set, body.cut, body.auto_cut)
     if body.status is not None:
         if clip.status not in REVIEWABLE:
             raise HTTPException(409, "O clip ainda não está pronto para rever")

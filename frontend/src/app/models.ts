@@ -278,7 +278,12 @@ export interface Clip {
   cam_size: number;
   split: number;
   subtitle_y: number | null;
+  title_y: number | null; // chosen height of the title (middle, share of the height); null = automatic
   subtitle_style: SubtitleStyle;
+  cut: [number, number] | null; // chosen by hand, seconds of the moment video
+  cut_auto: [number, number] | null; // on complete sentences, found on the first transcription
+  auto_cut: boolean; // use cut_auto (off: the whole moment, unless cut by hand)
+  source_seconds: number; // length of the moment video
   created_at: string;
   rendered_at: string | null;
   reviewed_at: string | null;
