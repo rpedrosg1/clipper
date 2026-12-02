@@ -15,7 +15,7 @@ const WEIGHT_LABEL: Record<keyof Weights, { name: string; help: string }> = {
   selector: 'app-settings',
   imports: [RouterLink],
   template: `
-    <h1>Definições</h1>
+    <h1>Deteção</h1>
     <p class="sub">Afina a deteção com base nas tuas avaliações em <a routerLink="/momentos">Momentos</a>. Aplica-se em segundos.</p>
 
     @if (error()) {

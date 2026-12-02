@@ -24,8 +24,8 @@ Ler antes de começar qualquer item e atualizar no fim de cada um.
 | M5 | Estilos de legenda e destaque automático de palavras | Feito e validado |
 | M6 | Medir a deteção: motivo no 👎 e comparação com as avaliações | Feito e validado |
 | M7 | Chat mais rico e clips criados na Twitch | Feito e validado (só registo) |
-| M8 | Publicação no YouTube, com contas PT e Global | Por fazer, depende das contas |
-| M9 | Publicação no TikTok, com contas PT e Global | Por fazer, depende das contas |
+| M8 | Publicação no YouTube, com contas PT e Global | Feito e validado com envio real (2026-12-02) |
+| M9 | Publicação no TikTok, com contas PT e Global | **Manual por agora** (decisão do utilizador, 2026-12-02): a sandbox não mostra os rascunhos e a revisão exclui apps pessoais; ligação feita e guardada |
 | M10 | Transcrição na pontuação e cortes em frases completas | **Cortes feitos (2026-11-20), à espera de validação**; pontuação por fazer |
 | M11 | Interruptor geral para pausar e retomar as gravações | Feito e validado |
 
@@ -59,6 +59,28 @@ Análise página a página (2026-11-19): corrigidos botões colados (Temas), dat
 telemóvel (barra do menu escondida, relógio mais pequeno no quadro em direto).
 2026-11-20: textos de topo numa frase, Diretos só com o selo "Em direto" (sem o ponto), ações da facecam todas como
 botões, plataforma "Simulada" escondida em Integrações/Saúde/avisos quando `SIMULATION_ENABLED=false`.
+
+## Revisão da interface e dos fluxos (2026-12-02)
+
+Pedido do utilizador: páginas mais organizadas e fáceis de usar, fluxos revistos. Exemplo dado: com as legendas
+desligadas, o editor continua a mostrar a lista de legendas, que ocupa grande parte do espaço.
+
+| # | Onde | Problema | Mudança |
+|---|---|---|---|
+| U1 | Todas | Espaços à volta de `.` `,` `:` em todo o texto (`tabular-nums` no `body`: a fonte alarga a pontuação) | Números de largura fixa só em números (tabelas, horas, contagens) |
+| U2 | Editor de clips | Legendas desligadas mas lista, estilos e marcadores continuam visíveis | Com legendas desligadas: uma linha "Legendas desligadas" e botão para as ligar; nada mais |
+| U3 | Editor de clips | Publicação aberta e longa mesmo depois de enviado | Aberta só em "Aprovado"; depois de enviado fica fechada, com o resumo dos destinos |
+| U4 | Global / Visão geral | Diretos a decorrer e nada a gravar, sem explicação (gravação desligada nos streamers desde 19/11) | Aviso no topo quando há diretos e nenhum streamer com "Gravar"; no quadro "Em direto", motivo por linha |
+| U5 | Visão geral | "Momentos recentes" mostra momentos já avaliados e antigos | "Por avaliar": os mais recentes sem avaliação, com ligação |
+| U6 | Momentos | Texto longo "Vídeo apagado pela política de retenção…" em cada linha | Selo curto "Sem vídeo" com a explicação no título |
+| U7 | Streamers | Interruptor geral ligado mas nenhum streamer a gravar, sem aviso | Contagem "N com gravação ligada" e aviso quando são 0 |
+| U8 | Momentos / menu | Os 53 "por avaliar" já não têm vídeo (apagados aos 14 dias) e nunca se podem avaliar | Momentos sem vídeo (apagado ou falhado) saem de "por avaliar", do menu e da Visão geral; contam à parte como "sem vídeo" |
+
+Teste: testes do backend para o aviso (U4); `tools/ui_check.py` com verificações novas (U1, U2, U3, U5, U6, U7); capturas
+revistas página a página.
+
+**Feito (2026-12-02):** U1–U8. Backend 520 testes; `ui_check` 58/65 (as 7 que falham precisam do vídeo original
+dos momentos, apagado pela retenção). Por validar pelo utilizador.
 
 ## Contas e variáveis de ambiente
 
@@ -212,10 +234,72 @@ Testar a tradução para inglês do Whisper antes de a oferecer.
 
 **Condição para publicar em público:** autorização real do streamer, ou programa de clipping, registada na app.
 
+Contas criadas pelo utilizador (2026-11-24): canais de marca "ClipRush Global" (@cliprush-globall) e
+"ClipRush Portugal" (@cliprushpt) na mesma conta Google; cliente OAuth no `.env`.
+
+Parte 1 feita (2026-11-24), por validar com a conta real: ligar canais em Integrações (`app/platforms/youtube_oauth.py`).
+Âmbitos `youtube.upload` e `youtube.readonly` (a página de `channels.list` não diz que âmbitos aceita com
+`mine=true`), `access_type=offline`, `prompt=select_account consent`, `state` de uso único (10 min). Uma linha por
+canal em `integration_credentials` (`youtube:<id do canal>`), tokens cifrados, língua por canal (adivinhada pelo nome).
+Verificado: a Google aceita o cliente e o endereço de retorno. Por confirmar: se o ecrã da Google deixa escolher o
+canal de marca. Parte 2 por fazer: envio (resumable upload, `videos.insert`, 1 unidade do balde de 100/dia).
+Validado (2026-12-02): os dois canais ligados com a conta real (foi preciso pôr a conta como utilizador de teste: app
+em modo "Testing", autorizações expiram ao fim de 7 dias; em produção sem verificação há o ecrã "app não verificada"
+e limite de 100 utilizadores).
+
+Parte 2 feita (2026-12-02), por validar com um envio real: secção "Publicar no YouTube" no editor de clips aprovados
+(canal, título, descrição, etiquetas, visibilidade **privado ou não listado**; público recusado na API até haver
+autorização real registada). Tabela `publications`, serviço `publisher` (`python -m app.publishing`) que envia um de
+cada vez com o protocolo resumable (pedaços de 8 MB, retoma onde a Google parou, 5xx/rede = tenta de novo com espera
+crescente até 6 vezes, 404 = sessão expirada e recomeça). `privacyStatus` vai sempre explícito (sem ele o YouTube
+publica em público), `selfDeclaredMadeForKids=false`, `defaultLanguage` = língua do canal, `categoryId` pedido a
+`videoCategories.list` (regionCode PT: "Gaming" = 20, verificado com a conta real). Clip passa a "Publicado".
+Saúde mostra o serviço; alerta se houver envios à espera e o serviço parado. Shorts: os docs da API não têm regra.
+Primeiro envio real (2026-12-02): ClipRush Portugal, privado, ~1,5 min, sem erros. Shorts (ajuda do YouTube, answer
+12779649): vertical ou quadrado e até 3 minutos, também enviado do computador; não há campo na API. A API recusa
+enviar clips que não cumpram isso. Um clip com envios não se apaga na app (perdia-se o registo).
+
+Interface reorganizada (2026-12-02, pedido "não sei o que foi publicado nem onde", avaliação por dois agentes):
+página **Publicações** (`/publicacoes`, tudo o que foi enviado, com canal, visibilidade, estado e link; filtros por
+canal e estado); coluna "Enviado para" nos Clips (um selo por canal, com link) e título do clip na linha; estado do
+clip "Enviado" (não "Publicado": privado/não listado); publicação no topo do editor de clips aprovados; Visão geral
+com o caminho momento → clip → aprovação → YouTube (contagens com ligação) e "Últimos envios"; menu com contagens
+(clips por rever, aprovados por enviar, envios falhados) e nomes novos: Histórico de diretos, Canais e contas
+(publicar primeiro), Deteção. Ligações diretas `/clips?clip=<id>` e `/clips?estado=APPROVED`.
+
 ### M9. TikTok
 
 Começar pelo envio para a caixa de entrada, com a publicação concluída na app do TikTok.
 Confirmar se este caminho aceita o envio a partir da nossa máquina e que endereço de retorno é exigido.
+
+Documentação oficial lida (2026-12-02, developers.tiktok.com):
+- OAuth: `https://www.tiktok.com/v2/auth/authorize/`, token e renovação em `https://open.tiktokapis.com/v2/oauth/token/`
+  (access 2 h, refresh 180 dias, **cada renovação troca o refresh token**), revogar em `/v2/oauth/revoke/`.
+- Endereço de retorno: na plataforma **Web tem de ser `https`** (máx. 10, sem parâmetros); `localhost` só na plataforma
+  **Desktop** (`http://localhost:<porta>`, com PKCE S256 em hexadecimal). Não confirmado: se uma app Desktop tem acesso
+  à Content Posting API.
+- Content Posting API: caixa de entrada (`video.upload`, `/v2/post/publish/inbox/video/init/`, acaba na app do TikTok,
+  máx. 5 pendentes em 24 h) ou Direct Post (`video.publish`, regras de interface obrigatórias: privacidade escolhida
+  sem valor por defeito, aviso de "Music Usage Confirmation", etc.). `FILE_UPLOAD` (pedaços de 5–64 MB; abaixo de 5 MB
+  num só); `PULL_FROM_URL` exige domínio verificado. Init: 6 pedidos/min por token.
+- Sem auditoria: tudo privado (`SELF_ONLY`), contas têm de estar privadas, máx. 5 utilizadores a publicar por 24 h.
+  Sandbox: até 10 contas alvo, sem revisão; não dá vídeos públicos.
+- Registo da app: ícone 1024×1024, site oficial, Termos e Privacidade com **URLs verificados** (domínio ou prefixo de
+  URL com ficheiro de assinatura), obrigatório para a Content Posting API.
+Decidido (2026-12-02): **caixa de entrada** (`video.upload`), app **Web** com credenciais de sandbox no `.env`
+(`TIKTOK_CLIENT_KEY/SECRET`). Retorno `https://rpedrosg1.github.io/clipper/tiktok/callback.html` (`TIKTOK_REDIRECT_URI`):
+página estática (pasta `site/`, publicada na branch `gh-pages` do repositório `rpedrosg1/clipper`, agora público) que passa `code`/`state` ao Clipper em
+`localhost:8080`. Código: `app/platforms/tiktok_oauth.py` (contas como os canais do YouTube, `tiktok:<open_id>`),
+`app/publishing/tiktok.py` (init, PUT, estado até `SEND_TO_USER_INBOX`), no mesmo serviço `publisher`. Verificado:
+o TikTok aceita a chave e o pedido (vai para o login). Contas reais ligadas (ClipRush, ClipRush PT, 2026-12-02).
+Primeiro envio: o TikTok respondeu `SEND_TO_USER_INBOX`, mas o rascunho **não apareceu** na app (sandbox). Outros
+programadores relatam o mesmo em sandbox (fontes não oficiais). O estado só diz que a notificação foi enviada.
+Sair da sandbox (docs 2026-12-02): revisão da app com vídeo de demonstração, mas as regras dizem "Apps must not be for
+private or personal use" e dão como exemplo inaceitável "A utility tool to help upload contents to the account(s) you
+or your team manages": o Clipper seria quase de certeza recusado. Publicação pública exige ainda uma auditoria
+separada da Content Posting API. Alternativa: descarregar o clip e publicar à mão na app.
+Antes: plataforma Web (precisa de site https grátis, p. ex.
+GitHub Pages, e de o retorno lá chegar) ou Desktop (localhost).
 
 ### M10. Contexto e cortes
 

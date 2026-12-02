@@ -5,9 +5,11 @@ from app.config import Settings, get_settings
 from app.db import make_engine, make_session_factory
 from app.logging_setup import setup_logging
 from app.crypto import Vault
+from app.platforms.tiktok_oauth import TikTokOAuth
+from app.platforms.youtube_oauth import YouTubeOAuth
 from app.platforms.registry import build_adapters
 from app.platforms.twitch_user import TwitchUserAuth
-from app.routers import auth, clips, integrations, moments, settings as settings_router, streamers, system, topics
+from app.routers import auth, clips, integrations, moments, publications, settings as settings_router, streamers, system, topics
 from app.security import Authenticator, FailureLimiter, csrf_guard
 from app.clips.facecam import FacecamService
 from app.services.api_errors import ApiErrorMiddleware, ApiErrors
@@ -39,6 +41,17 @@ def create_app(settings: Settings | None = None, *, session_factory=None, bus=No
         if settings.twitch_client_id and settings.twitch_client_secret
         else None
     )
+    app.state.youtube_oauth = (
+        YouTubeOAuth(settings.youtube_oauth_client_id, settings.youtube_oauth_client_secret.get_secret_value(),
+                     settings.dashboard_url.rstrip("/") + "/api/integrations/youtube/callback")
+        if settings.youtube_oauth_client_id and settings.youtube_oauth_client_secret
+        else None
+    )
+    app.state.tiktok_oauth = (
+        TikTokOAuth(settings.tiktok_client_key, settings.tiktok_client_secret.get_secret_value(), settings.tiktok_redirect_uri)
+        if settings.tiktok_client_key and settings.tiktok_client_secret
+        else None
+    )
     app.state.authenticator = Authenticator(settings)
     app.state.login_limiter = FailureLimiter(limit=5, window=60)
 
@@ -63,4 +76,5 @@ def create_app(settings: Settings | None = None, *, session_factory=None, bus=No
     app.include_router(integrations.router)
     app.include_router(settings_router.router)
     app.include_router(topics.router)
+    app.include_router(publications.router)
     return app

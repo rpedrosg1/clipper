@@ -12,7 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.orm import Session
 
 from app.deps import audit, get_session
-from app.models import Clip, DetectedEvent, Streamer, Topic, utcnow
+from app.models import Clip, DetectedEvent, Streamer, Topic, utcnow, video_lost
 from app.security import CurrentUser
 
 router = APIRouter(prefix="/api", tags=["moments"], dependencies=[CurrentUser])
@@ -106,7 +106,7 @@ def list_moments(
     if category:
         q = q.where(DetectedEvent.category_id == category)
     if rating == "unrated":
-        q = q.where(DetectedEvent.rating.is_(None))
+        q = q.where(DetectedEvent.rating.is_(None), ~video_lost())
     elif rating:
         q = q.where(DetectedEvent.rating == rating)
     order = DetectedEvent.engagement.desc() if sort == "engagement" else DetectedEvent.event_at.desc()
@@ -144,8 +144,11 @@ def moments_summary(session: Session = Depends(get_session)):
 
     counts = dict(session.execute(select(DetectedEvent.rating, func.count()).group_by(DetectedEvent.rating)).all())
     total = sum(counts.values())
+    no_video = session.scalar(select(func.count()).select_from(DetectedEvent).where(
+        DetectedEvent.rating.is_(None), video_lost())) or 0
     return {
-        "total": total, "good": counts.get("good", 0), "bad": counts.get("bad", 0), "unrated": counts.get(None, 0),
+        "total": total, "good": counts.get("good", 0), "bad": counts.get("bad", 0),
+        "unrated": counts.get(None, 0) - no_video, "unrated_no_video": no_video,
         "avg_engagement_good": avg("good"), "avg_engagement_bad": avg("bad"),
     }
 

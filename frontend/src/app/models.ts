@@ -80,6 +80,8 @@ export interface LiveNow {
   stream_url: string;
   viewers: number | null;
   recording_status: RecordingStatus | null;
+  /** Why a live stream is not recorded: "sem permissão", "gravação desligada", "gravações em pausa". */
+  not_recording?: string | null;
 }
 
 export interface Overview {
@@ -88,7 +90,32 @@ export interface Overview {
   live_streamers: number;
   active_recordings: number;
   live_now: LiveNow[];
+  pipeline: Pipeline;
+  recent_publications: RecentPublication[];
   server_time: string;
+}
+
+/** Where the work is: moment -> clip -> approval -> YouTube. */
+export interface Pipeline {
+  moments_to_rate: number;
+  clips_to_review: number;
+  approved_to_send: number;
+  sending: number;
+  sent_7d: number;
+  failed: number;
+}
+
+export interface RecentPublication {
+  id: string;
+  clip_id: string;
+  platform?: PublishPlatform;
+  title: string;
+  account_name: string | null;
+  privacy: PublicationPrivacy;
+  status: PublicationStatus;
+  url: string | null;
+  username: string;
+  at: string;
 }
 
 export interface AuditEntry {
@@ -165,6 +192,7 @@ export interface Health {
     last: { at: string; method: string; path: string; error: string } | null;
   };
   clips: { running: boolean; queued: number; ready: number; bytes: number; limit_bytes: number };
+  publisher?: { running: boolean; queued: number; failed: number };
   disk: { path: string; total_bytes: number; free_bytes: number; used_percent: number };
   simulation_enabled: boolean;
   simulation_mode: 'ok' | 'error' | 'rate_limited' | null;
@@ -287,6 +315,7 @@ export interface Clip {
   created_at: string;
   rendered_at: string | null;
   reviewed_at: string | null;
+  publications: PublicationBrief[];
 }
 
 export interface MomentCategory {
@@ -301,6 +330,8 @@ export interface MomentsSummary {
   good: number;
   bad: number;
   unrated: number;
+  /** Never rated and the video is gone: they can no longer be rated. */
+  unrated_no_video?: number;
   avg_engagement_good: number | null;
   avg_engagement_bad: number | null;
 }
@@ -310,6 +341,72 @@ export interface TwitchChatStatus {
   connected: boolean;
   login?: string;
   needs_reconnect?: boolean;
+}
+
+export interface YouTubeAccount {
+  channel_id: string;
+  title: string;
+  handle: string | null;
+  language: 'pt' | 'en';
+  needs_reconnect: boolean;
+  connected_at: string;
+}
+
+export type PublicationStatus = 'QUEUED' | 'UPLOADING' | 'PUBLISHED' | 'FAILED';
+export type PublicationPrivacy = 'private' | 'unlisted' | 'draft';
+export type PublishPlatform = 'youtube' | 'tiktok';
+
+export interface Publication {
+  id: string;
+  clip_id: string;
+  platform: PublishPlatform;
+  account_id: string;
+  account_name: string | null;
+  title: string;
+  description: string;
+  tags: string[];
+  language: string | null;
+  privacy: PublicationPrivacy;
+  status: PublicationStatus;
+  attempts: number;
+  next_attempt_at: string | null;
+  url: string | null;
+  error: string | null;
+  created_at: string;
+  published_at: string | null;
+}
+
+/** Where a clip went, as shown in the clips list. */
+export interface PublicationBrief {
+  id: string;
+  platform: PublishPlatform;
+  account_name: string | null;
+  title: string;
+  privacy: PublicationPrivacy;
+  status: PublicationStatus;
+  url: string | null;
+  published_at: string | null;
+}
+
+export interface PublicationRow extends Publication {
+  username: string;
+  category_name: string | null;
+  clip_title: string | null;
+}
+
+export interface PublicationRequest {
+  platform: PublishPlatform;
+  account_id: string;
+  title: string;
+  description: string;
+  tags: string[];
+  privacy?: PublicationPrivacy;
+}
+
+export interface YouTubeStatus {
+  available: boolean;
+  redirect_uri: string | null;
+  accounts: YouTubeAccount[];
 }
 
 export interface TwitchChatStart {

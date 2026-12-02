@@ -1,4 +1,4 @@
-import { Component, OnInit, inject, signal } from '@angular/core';
+import { Component, computed, OnInit, inject, signal } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { Api, StreamerPatch } from '../api';
@@ -31,7 +31,11 @@ import { PLATFORM_LABEL, errorMessage, formatDateTime, formatRelative } from '..
       <span class="muted">
         @if (paused()) {
           Desde {{ since() }}. Ao retomar, voltam a gravar os mesmos streamers. A monitorização continua.
+        } @else if (recording() === 0) {
+          <span class="warn-text">Nenhum streamer tem «Gravar» ligado: nada é gravado e não há momentos novos.</span>
+          Liga «Gravar» nos streamers com permissão concedida.
         } @else {
+          {{ recording() }} {{ recording() === 1 ? 'streamer com gravação ligada' : 'streamers com gravação ligada' }}.
           Desliga para parar todas as gravações sem mudar as escolhas de cada streamer.
         }
       </span>
@@ -195,6 +199,7 @@ export class Streamers implements OnInit {
   private events = inject(Events);
 
   protected streamers = signal<Streamer[]>([]);
+  protected recording = computed(() => this.streamers().filter((st) => st.recording_enabled).length);
   protected error = signal<string | null>(null);
   protected notice = signal<string | null>(null);
   protected loaded = signal(false);

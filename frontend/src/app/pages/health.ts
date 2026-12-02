@@ -83,7 +83,7 @@ const STATUS_TONE: Record<string, string> = { ok: 'ok', idle: '', error: 'bad', 
             <div class="muted">Arranca com <code>python -m app.chat</code> ou <code>docker compose up chat</code>.</div>
           } @else if (!h.chat.account) {
             <span class="who"><span class="tally warn"></span>Por ligar</span>
-            <div class="muted">Liga uma conta em Integrações › Chat da Twitch.</div>
+            <div class="muted">Liga uma conta em Canais e contas › Chat da Twitch.</div>
           } @else {
             <span class="who"><span class="tally" [class.ok]="h.chat.connected"></span>
               {{ h.chat.connected ? 'A ler' : 'Em espera' }}
@@ -126,6 +126,16 @@ const STATUS_TONE: Record<string, string> = { ok: 'ok', idle: '', error: 'bad', 
           </span>
           <div class="muted">{{ bytes(h.clips.bytes) }} de {{ bytes(h.clips.limit_bytes) }}</div>
         </dd>
+
+        @if (h.publisher; as p) {
+          <dt>Publicação</dt>
+          <dd>
+            <span class="who"><span class="tally" [class.ok]="p.running" [class.bad]="!p.running"></span>
+              {{ p.running ? (p.queued ? 'A enviar' : 'Em espera') : 'Parado' }}
+              <span class="muted">· {{ p.queued }} na fila · {{ p.failed }} falharam</span>
+            </span>
+          </dd>
+        }
 
         <dt>Buffer</dt>
         <dd>

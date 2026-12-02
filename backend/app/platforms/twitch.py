@@ -58,7 +58,7 @@ class TwitchAdapter:
         recording=True,
         chat=True,
         note="Monitorização pela API oficial (Helix); gravação via Streamlink; chat por EventSub "
-        "(liga uma conta em Integrações › Chat da Twitch).",
+        "(liga uma conta em Canais e contas › Chat da Twitch).",
     )
 
     def __init__(

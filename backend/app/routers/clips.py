@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
 from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import func, select
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, object_session
 
 from app.clips.facecam import chosen_box, detection_dict
 from app.clips.render import RenderConfig, RenderError, background_preview, source_frame
@@ -18,7 +18,7 @@ from app.clips.storage import remove_clip, stored_file
 from app.clips.subtitles import repair_cue_times
 from app.clips.suggestions import highlight_words
 from app.deps import audit, get_session
-from app.models import Clip, ClipStatus, DetectedEvent, PermissionStatus, Streamer, utcnow
+from app.models import Clip, ClipStatus, DetectedEvent, PermissionStatus, Publication, Streamer, utcnow
 from app.security import CurrentUser
 
 router = APIRouter(prefix="/api", tags=["clips"], dependencies=[CurrentUser])
@@ -97,6 +97,21 @@ class RenderIn(BaseModel):
     retranscribe: bool = False
 
 
+class PublicationBrief(BaseModel):
+    """Where a clip went: shown in the list so it is clear what was published, and where."""
+
+    id: uuid.UUID
+    platform: str
+    account_name: str | None
+    title: str
+    privacy: str
+    status: str
+    url: str | None
+    published_at: datetime | None
+
+    model_config = {"from_attributes": True}
+
+
 class ClipOut(BaseModel):
     id: uuid.UUID
     event_id: uuid.UUID
@@ -142,6 +157,7 @@ class ClipOut(BaseModel):
     created_at: datetime
     rendered_at: datetime | None
     reviewed_at: datetime | None
+    publications: list[PublicationBrief] = []
 
 
 class ClipUpdate(BaseModel):
@@ -224,8 +240,21 @@ def _clean_cues(cues: list[CueBody], duration: float | None) -> list[dict]:
     return out
 
 
-def _out(c: Clip, st: Streamer, e: DetectedEvent) -> ClipOut:
-    return ClipOut(
+def _publications(session: Session, clip_ids: list[uuid.UUID]) -> dict[uuid.UUID, list[Publication]]:
+    out: dict[uuid.UUID, list[Publication]] = {}
+    if clip_ids:
+        rows = session.scalars(select(Publication).where(Publication.clip_id.in_(clip_ids))
+                               .order_by(Publication.created_at))
+        for p in rows:
+            out.setdefault(p.clip_id, []).append(p)
+    return out
+
+
+def _out(c: Clip, st: Streamer, e: DetectedEvent, pubs: list[Publication] | None = None) -> ClipOut:
+    if pubs is None:
+        session = object_session(c)
+        pubs = _publications(session, [c.id]).get(c.id, []) if session is not None and c.id else []
+    return ClipOut(publications=[PublicationBrief.model_validate(p) for p in pubs],
         id=c.id, event_id=c.event_id, streamer_id=c.streamer_id, username=st.display_name or st.username,
         platform=c.platform, stream_url=st.stream_url, livestream_id=c.livestream_id, start_at=c.start_at,
         end_at=c.end_at, duration_seconds=c.duration_seconds, width=c.width, height=c.height,
@@ -334,7 +363,14 @@ def list_clips(
         q = q.where(Clip.start_at <= date_to)
     order = Clip.engagement.desc() if sort == "engagement" else Clip.start_at.desc()
     q = q.order_by(order, Clip.start_at.desc()).limit(limit).offset(offset)
-    return [_out(*row) for row in session.execute(q).all()]
+    rows = session.execute(q).all()
+    pubs = _publications(session, [row[0].id for row in rows])
+    return [_out(*row, pubs=pubs.get(row[0].id, [])) for row in rows]
+
+
+@router.get("/clips/{clip_id}", response_model=ClipOut)
+def get_clip(clip_id: uuid.UUID, session: Session = Depends(get_session)):
+    return _out(*_one(session, clip_id))
 
 
 @router.patch("/clips/{clip_id}", response_model=ClipOut)
@@ -399,6 +435,9 @@ def delete_clip(clip_id: uuid.UUID, request: Request, session: Session = Depends
     clip, st, _ = _one(session, clip_id)
     if clip.status == ClipStatus.PROCESSING.value:
         raise HTTPException(409, "O clip está a ser gerado: tenta daqui a pouco")
+    if session.scalars(select(Publication).where(Publication.clip_id == clip.id,
+                                                 Publication.status != "FAILED")).first() is not None:
+        raise HTTPException(409, "Este clip foi enviado para o YouTube: apagá-lo aqui não o tira de lá, e perdia-se o registo")
     audit(session, user, "clip.deleted", "clip", clip.id, {"streamer": st.username})
     remove_clip(session, request.app.state.settings.media_dir, clip)
     session.commit()

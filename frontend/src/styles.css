@@ -54,9 +54,12 @@ body {
   color: var(--ink);
   font-family: 'Schibsted Grotesk', system-ui, -apple-system, 'Segoe UI', sans-serif;
   line-height: 1.5;
-  font-variant-numeric: tabular-nums;
   -webkit-font-smoothing: antialiased;
 }
+
+/* Figures that line up (counts, times, scores). Only here: in this font, tabular-nums also widens . , : */
+.num, td.num, time, .board-time, .facts b, .pipeline b, .badge, .m-score, .m-when, .timeline-end, .cue-at, .meter-label,
+.studio-state, input[type="number"] { font-variant-numeric: tabular-nums; }
 
 h1 { font-size: 2.1rem; line-height: 1.1; font-weight: 700; letter-spacing: -0.03em; margin: 0 0 0.4rem; }
 h2 { font-size: 1.05rem; font-weight: 700; letter-spacing: -0.005em; margin: 2rem 0 0.6rem; }
@@ -549,3 +552,62 @@ a.board-name:hover { color: var(--accent); text-decoration: underline; }
   .rail-foot { font-size: 0.8rem; }
   .rail-foot > .muted { display: none; }
 }
+.yt-accounts { list-style: none; padding: 0; margin: 0 0 0.8rem; display: grid; gap: 0.5rem; }
+.yt-accounts li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
+.yt-lang { display: inline-flex; align-items: center; gap: 0.4rem; font-size: 0.9rem; }
+.small-note { font-size: 0.82rem; margin-top: 0.5rem; }
+
+/* Publishing a clip (M8) */
+.publish-form { display: grid; gap: 0.6rem; }
+.publish-form select { width: 100%; }
+.publish-form small.over { color: var(--danger, #b3261e); font-weight: 600; }
+.publish-form .small { font-size: 0.8rem; margin: 0; }
+.publish-actions { display: flex; align-items: center; gap: 0.6rem; flex-wrap: wrap; }
+.publish-actions .spacer, .publish-list .spacer { flex: 1; }
+.publish-list { list-style: none; padding: 0; margin: 0.8rem 0 0; display: grid; gap: 0.5rem; }
+.publish-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.7rem; }
+.publish-list .publish-error { flex-basis: 100%; font-size: 0.82rem; }
+
+/* ---- the way from a moment to YouTube (overview) and where each clip went ---- */
+.pipeline { list-style: none; margin: 0 0 0.6rem; padding: 0; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  border-top: 2px solid var(--ink); }
+.pipeline li { position: relative; }
+.pipeline li + li::before { content: "›"; position: absolute; left: -0.35rem; top: 0.9rem; color: var(--muted); font-size: 1.4rem; }
+.pipeline a { display: grid; gap: 0.1rem; padding: 0.75rem 1rem 0.85rem; color: var(--muted); text-decoration: none;
+  border-bottom: 1px solid var(--line); height: 100%; box-sizing: border-box; }
+.pipeline a:hover { background: var(--row-hover); }
+.pipeline a:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.pipeline b { font-size: 2rem; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--muted); font-weight: 600; }
+.pipeline a.waiting b { color: var(--ink); font-weight: 750; }
+.pipeline a.waiting { color: var(--ink); box-shadow: inset 0 3px 0 var(--accent); }
+.pipeline-note { display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; margin: 0 0 0.5rem; color: var(--muted); font-size: 0.9rem; }
+.warn-link { color: var(--warn); font-weight: 600; }
+.warn-text { color: var(--warn); }
+@media (max-width: 640px) {
+  .pipeline { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .pipeline li:nth-child(3)::before { display: none; }
+}
+
+.pill.busy { border-color: var(--accent); color: var(--accent); }
+.badge.warn { background: var(--warn); }
+.badge.quiet { background: transparent; color: var(--console-ink); box-shadow: inset 0 0 0 1px var(--console-line); }
+.btn.ok[aria-pressed="true"] { border-color: var(--ok); color: var(--ok); background: transparent; }
+
+.dests { display: flex; flex-wrap: wrap; gap: 0.3rem; max-width: 16rem; }
+.dest { display: inline-flex; gap: 0.3rem; align-items: baseline; padding: 0.05rem 0.5rem; border: 1px solid var(--ok);
+  border-radius: 99px; font-size: 0.8rem; color: var(--ok); white-space: nowrap; text-decoration: none; }
+a.dest:hover { background: color-mix(in srgb, var(--ok) 10%, transparent); }
+span.dest { border-color: var(--accent); color: var(--accent); }
+span.dest.failed { border-color: var(--warn); color: var(--warn); }
+.dest .muted { font-size: 0.75rem; }
+.studio-head .dest { margin-left: -0.2rem; }
+.clip-cell .name { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; max-width: 18rem; }
+.publish-list { margin: 0 0 0.9rem; }
+.pubs-table td a:not(.name) { color: var(--accent); }
+.pubs-table td a.name { color: var(--ink); }
+
+/* Clip editor: subtitles switched off take one line, not the whole panel */
+.subs-off { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.4rem 1rem; margin: 0.8rem 0; padding: 0.6rem 0.8rem;
+  border: 1px dashed var(--line); border-radius: var(--radius); color: var(--muted); }
+a.pill.muted-pill { text-decoration: none; border-style: dashed; }
+a.pill.muted-pill:hover { color: var(--ink); border-color: var(--muted); }

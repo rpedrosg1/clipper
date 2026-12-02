@@ -69,6 +69,9 @@ function savedSort(): MomentSort {
         <ul class="facts queue-facts">
           <li><b>{{ s.total }}</b> momentos</li>
           <li><b>{{ s.unrated }}</b> por avaliar</li>
+          @if (s.unrated_no_video) {
+            <li class="muted" title="Ficaram sem avaliação e o vídeo já foi apagado: não contam como por avaliar."><b>{{ s.unrated_no_video }}</b> sem vídeo</li>
+          }
           <li><b>{{ s.good }}</b> bons{{ s.avg_engagement_good !== null ? ', média ' + pct(s.avg_engagement_good) : '' }}</li>
           <li><b>{{ s.bad }}</b> maus{{ s.avg_engagement_bad !== null ? ', média ' + pct(s.avg_engagement_bad) : '' }}</li>
         </ul>
@@ -168,7 +171,9 @@ function savedSort(): MomentSort {
                 @if (m.status !== 'DETECTED') {
                   <div><span class="pill">{{ statusLabel(m.status) }}</span></div>
                 }
-                @if (m.error) {
+                @if (m.error?.startsWith('Vídeo apagado')) {
+                  <span class="pill" [attr.title]="m.error">Sem vídeo</span>
+                } @else if (m.error) {
                   <div class="muted m-error" [attr.title]="m.error">{{ m.error }}</div>
                 }
               </td>
@@ -209,7 +214,7 @@ function savedSort(): MomentSort {
                 @if (m.rating === 'good' && m.has_footage || m.clip_id) {
                   <div class="m-clip">
                     @if (m.clip_id && m.clip_status !== 'FAILED') {
-                      <a class="btn small" routerLink="/clips">🎬 {{ clipLabel(m) }}</a>
+                      <a class="btn small" routerLink="/clips" [queryParams]="{ clip: m.clip_id }">🎬 {{ clipLabel(m) }}</a>
                     } @else {
                       <button class="btn small" type="button" [disabled]="requesting().has(m.id)" (click)="generateClip(m)">
                         🎬 {{ m.clip_id ? 'Tentar de novo' : 'Gerar clip' }}
@@ -270,7 +275,7 @@ function savedSort(): MomentSort {
           @if (m.rating === 'good' && !m.clip_id) {
             <button class="btn small" type="button" [disabled]="requesting().has(m.id)" (click)="generateClip(m)">🎬 Gerar clip</button>
           } @else if (m.clip_id) {
-            <a class="btn small" routerLink="/clips">🎬 {{ clipLabel(m) }}</a>
+            <a class="btn small" routerLink="/clips" [queryParams]="{ clip: m.clip_id }">🎬 {{ clipLabel(m) }}</a>
           }
           <span class="spacer"></span>
           <a class="btn small" [href]="'/api/moments/' + m.id + '/footage'" download>Descarregar</a>

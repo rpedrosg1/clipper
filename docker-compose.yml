@@ -78,6 +78,13 @@ services:
     depends_on:
       api: { condition: service_healthy }
 
+  publisher:
+    <<: *backend
+    command: python -m app.publishing
+    stop_grace_period: 10s                 # an interrupted upload continues from where it stopped
+    depends_on:
+      api: { condition: service_healthy }
+
   web:
     build: ./frontend
     ports:

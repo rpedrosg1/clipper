@@ -222,6 +222,13 @@ class ClipStatus(str, enum.Enum):
     FAILED = "FAILED"
 
 
+def video_lost():
+    """Moments whose video is gone for good (pruned or failed): they can no longer be rated, so they wait for no one."""
+    from sqlalchemy import and_
+
+    return and_(DetectedEvent.footage_path.is_(None), DetectedEvent.error.is_not(None))
+
+
 class Clip(Base):
     """A vertical video made from one moment. Approving it publishes nothing."""
 
@@ -258,15 +265,51 @@ class Clip(Base):
     reviewed_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
 
 
+class PublicationStatus(str, enum.Enum):
+    QUEUED = "QUEUED"  # asked for by the user, waiting for the publisher
+    UPLOADING = "UPLOADING"
+    PUBLISHED = "PUBLISHED"
+    FAILED = "FAILED"
+
+
+class Publication(Base):
+    """One approved clip sent to one account, only because the user asked (never automatic)."""
+
+    __tablename__ = "publications"
+
+    id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
+    clip_id: Mapped[uuid.UUID] = mapped_column(Uuid, ForeignKey("clips.id", ondelete="CASCADE"), index=True)
+    platform: Mapped[str] = mapped_column(String(16))  # "youtube" | "tiktok"
+    account_id: Mapped[str] = mapped_column(String(128))  # the YouTube channel id or the TikTok open_id
+    account_name: Mapped[str | None] = mapped_column(String(100))
+    title: Mapped[str] = mapped_column(String(100))
+    description: Mapped[str] = mapped_column(Text, default="")
+    tags: Mapped[list] = mapped_column(JSON, default=list)
+    language: Mapped[str | None] = mapped_column(String(8))
+    privacy: Mapped[str] = mapped_column(String(16))  # private | unlisted (public needs real authorization)
+    status: Mapped[str] = mapped_column(String(16), default=PublicationStatus.QUEUED.value, index=True)
+    upload_url: Mapped[str | None] = mapped_column(String(2000))  # resumable session, to continue after a failure
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    next_attempt_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    external_id: Mapped[str | None] = mapped_column(String(64))
+    url: Mapped[str | None] = mapped_column(String(300))
+    error: Mapped[str | None] = mapped_column(String(500))
+    requested_by: Mapped[str | None] = mapped_column(String(64))
+    created_at: Mapped[datetime] = mapped_column(UTCDateTime, default=utcnow)
+    published_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+
+
 class IntegrationCredential(Base):
     """OAuth tokens for an integration; `secret_data` is encrypted (app.crypto.Vault)."""
 
     __tablename__ = "integration_credentials"
 
     id: Mapped[uuid.UUID] = mapped_column(Uuid, primary_key=True, default=uuid.uuid4)
-    provider: Mapped[str] = mapped_column(String(32), unique=True)  # e.g. "twitch_user"
+    provider: Mapped[str] = mapped_column(String(160), unique=True)  # e.g. "twitch_user", "tiktok:<open_id>"
     account_login: Mapped[str | None] = mapped_column(String(64))
-    account_id: Mapped[str | None] = mapped_column(String(64))
+    account_id: Mapped[str | None] = mapped_column(String(128))
+    account_name: Mapped[str | None] = mapped_column(String(100))  # e.g. the YouTube channel title
+    language: Mapped[str | None] = mapped_column(String(8))  # publishing accounts: language of what goes there
     scopes: Mapped[list] = mapped_column(JSON, default=list)
     secret_data: Mapped[str] = mapped_column(Text)
     access_expires_at: Mapped[datetime | None] = mapped_column(UTCDateTime)

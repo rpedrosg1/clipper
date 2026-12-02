@@ -1,12 +1,15 @@
 import { Component, DestroyRef, ElementRef, OnInit, computed, inject, signal, viewChild } from '@angular/core';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
-import { RouterLink } from '@angular/router';
+import { ActivatedRoute, RouterLink } from '@angular/router';
 import { Api } from '../api';
 import { Events } from '../events';
 import { CAM_CORNERS, CLIP_TEMPLATES, SUBTITLE_LOOKS, templateLabel, usesCam, usesFill, visibleWidth } from '../clip-formats';
 import { LayoutPreview } from '../layout-preview';
-import { CamCorner, Clip, ClipCue, SubtitleStyle, ClipStatus, ClipTemplate, FacecamBox, FacecamView, Streamer, WordColor, WordStyle } from '../models';
-import { CLIP_STATUS_LABEL, PLATFORM_LABEL, errorMessage, formatBytes, formatDateTime, formatRelative } from '../util';
+import { PublishPanel } from '../publish-panel';
+import { CamCorner, Clip, ClipCue, PublicationPrivacy, PublicationStatus, SubtitleStyle, ClipStatus, ClipTemplate, FacecamBox, FacecamView, Streamer, WordColor, WordStyle } from '../models';
+import { CLIP_STATUS_LABEL, PLATFORM_LABEL, PRIVACY_LABEL, PUBLICATION_STATUS_LABEL, errorMessage, formatBytes, formatDateTime, formatRelative,
+  shortChannel } from '../util';
+import { WorkState } from '../work-state';
 
 const NEW_CUE_SECONDS = 2;
 const WORD_COLORS: { id: WordColor; label: string; hex: string }[] = [
@@ -28,10 +31,10 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
 
 @Component({
   selector: 'app-clips',
-  imports: [RouterLink, LayoutPreview],
+  imports: [RouterLink, LayoutPreview, PublishPanel],
   template: `
     <h1>Clips</h1>
-    <p class="sub">Vídeos verticais dos momentos 👍. Aprovar não publica nada.</p>
+    <p class="sub">Vídeos verticais dos momentos 👍. Revê, aprova e envia para o YouTube a partir do clip.</p>
 
     @if (error()) {
       <div class="banner" role="alert">{{ error() }}</div>
@@ -57,7 +60,7 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
       </label>
       <label class="field">
         <span>Estado</span>
-        <select (change)="status.set($any($event.target).value); load()">
+        <select [value]="status()" (change)="status.set($any($event.target).value); load()">
           <option value="">Todos</option>
           @for (s of statuses; track s) {
             <option [value]="s">{{ statusLabel(s) }}</option>
@@ -85,10 +88,11 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
       <table class="clips-table">
         <thead>
           <tr>
-            <th>Streamer</th>
+            <th>Clip</th>
             <th>Momento</th>
             <th class="num">Pontuação</th>
             <th>Estado</th>
+            <th>Enviado para</th>
             <th>Vídeo</th>
             <th>Rever</th>
           </tr>
@@ -96,9 +100,13 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
         <tbody>
           @for (c of rows(); track c.id) {
             <tr>
-              <td>
-                <span class="name">{{ c.username }}</span>
-                <div class="muted">{{ platform(c.platform) }}</div>
+              <td class="clip-cell">
+                @if (c.title || c.publications[0]?.title; as t) {
+                  <span class="name">{{ t }}</span>
+                } @else {
+                  <span class="muted">Sem título</span>
+                }
+                <div class="muted">{{ c.username }}, {{ platform(c.platform) }}</div>
               </td>
               <td [attr.title]="date(c.start_at)">
                 {{ relative(c.start_at) }}
@@ -108,12 +116,32 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
               </td>
               <td class="num"><b>{{ pct(c.engagement) }}</b></td>
               <td>
-                <span class="pill" [class.on]="c.status === 'APPROVED'" [class.warn]="c.status === 'FAILED'"
-                      [class.live]="c.status === 'PROCESSING'">{{ statusLabel(c.status) }}</span>
+                <span class="pill" [class.on]="c.status === 'APPROVED' || c.status === 'PUBLISHED'" [class.warn]="c.status === 'FAILED'"
+                      [class.busy]="c.status === 'PROCESSING'">{{ statusLabel(c.status) }}</span>
                 @if (c.error) {
                   <div class="muted">{{ c.error }}</div>
                 }
                 <div class="muted" [attr.title]="c.subtitle_error">{{ formatName(c.template) }}, {{ subtitleLabel(c).toLowerCase() }}</div>
+              </td>
+              <td>
+                <div class="dests">
+                  @for (p of c.publications; track p.id) {
+                    @if (p.url) {
+                      <a class="dest" [href]="p.url" target="_blank" rel="noopener noreferrer"
+                         [attr.title]="'Abrir no YouTube: ' + p.account_name + ', ' + privacyLabel(p.privacy).toLowerCase()">
+                        {{ channel(p.account_name, p.platform) }} <span class="muted">{{ privacyLabel(p.privacy) }}</span> ↗</a>
+                    } @else {
+                      <span class="dest" [class.failed]="p.status === 'FAILED'">
+                        {{ channel(p.account_name, p.platform) }} <span class="muted">{{ pubLabel(p.status) }}</span></span>
+                    }
+                  } @empty {
+                    @if (c.status === 'APPROVED') {
+                      <button class="btn small" type="button" (click)="open(c)">Enviar…</button>
+                    } @else {
+                      <span class="muted">—</span>
+                    }
+                  }
+                </div>
               </td>
               <td style="white-space:nowrap">
                 @if (c.has_video) {
@@ -126,21 +154,22 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
                 }
               </td>
               <td style="white-space:nowrap">
-                <button class="btn small" type="button" [class.primary]="c.status === 'APPROVED'"
+                <button class="btn small" type="button" [class.ok]="c.status === 'APPROVED'"
                         [attr.aria-pressed]="c.status === 'APPROVED'" [disabled]="!reviewable(c)"
-                        (click)="review(c, 'APPROVED')">Aprovar</button>
+                        (click)="review(c, 'APPROVED')">{{ c.status === 'APPROVED' ? '✓ Aprovado' : 'Aprovar' }}</button>
                 <button class="btn small" type="button" [class.danger]="c.status === 'REJECTED'"
                         [attr.aria-pressed]="c.status === 'REJECTED'" [disabled]="!reviewable(c)"
                         (click)="review(c, 'REJECTED')">Rejeitar</button>
                 <button class="btn small" type="button" title="Gerar este clip outra vez (por exemplo, para ter legendas)"
                         aria-label="Gerar outra vez" [disabled]="!reviewable(c)" (click)="again(c)">🔄</button>
-                <button class="btn small" type="button" title="Apagar este clip" aria-label="Apagar clip"
-                        [disabled]="c.status === 'PROCESSING'" (click)="remove(c)">🗑</button>
+                <button class="btn small" type="button" aria-label="Apagar clip"
+                        [attr.title]="sent(c) ? 'Este clip está no YouTube: não se apaga aqui' : 'Apagar este clip'"
+                        [disabled]="c.status === 'PROCESSING' || sent(c)" (click)="remove(c)">🗑</button>
               </td>
             </tr>
           } @empty {
             <tr>
-              <td colspan="6" class="muted">
+              <td colspan="7" class="muted">
                 @if (!loaded()) {
                   A carregar…
                 } @else if (filtered()) {
@@ -165,14 +194,19 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
             <span class="muted">{{ date(c.start_at) }}{{ c.category_name ? ', ' + c.category_name : '' }}</span>
             <a [href]="c.stream_url" target="_blank" rel="noopener noreferrer">Ver canal</a>
           </div>
-          <span class="pill" [class.on]="c.status === 'APPROVED'" [class.warn]="c.status === 'FAILED'"
-                [class.live]="c.status === 'PROCESSING'">{{ statusLabel(c.status) }}</span>
+          <span class="pill" [class.on]="c.status === 'APPROVED' || c.status === 'PUBLISHED'" [class.warn]="c.status === 'FAILED'"
+                [class.busy]="c.status === 'PROCESSING'">{{ statusLabel(c.status) }}</span>
+          @for (p of c.publications; track p.id) {
+            @if (p.url) {
+              <a class="dest" [href]="p.url" target="_blank" rel="noopener noreferrer">{{ channel(p.account_name, p.platform) }} ↗</a>
+            }
+          }
           <span class="spacer"></span>
           <a class="btn small" [href]="videoUrl(c)" download>Descarregar</a>
           <button class="btn small" type="button" [class.danger]="c.status === 'REJECTED'" [disabled]="!reviewable(c)"
                   [attr.aria-pressed]="c.status === 'REJECTED'" (click)="review(c, 'REJECTED')">Rejeitar <kbd>R</kbd></button>
-          <button class="btn small" type="button" [class.primary]="c.status === 'APPROVED'" [disabled]="!reviewable(c)"
-                  [attr.aria-pressed]="c.status === 'APPROVED'" (click)="review(c, 'APPROVED')">Aprovar <kbd>A</kbd></button>
+          <button class="btn small" type="button" [class.ok]="c.status === 'APPROVED'" [disabled]="!reviewable(c)"
+                  [attr.aria-pressed]="c.status === 'APPROVED'" (click)="review(c, 'APPROVED')">{{ c.status === 'APPROVED' ? '✓ Aprovado' : 'Aprovar' }} <kbd>A</kbd></button>
           <button class="btn small" type="button" (click)="close()">Fechar</button>
         </header>
 
@@ -183,6 +217,12 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
           </div>
 
           <section class="studio-edit" aria-label="Textos do clip">
+            @if (c.status === 'APPROVED' || c.status === 'PUBLISHED') {
+              <details class="studio-more publish-panel" [open]="c.status === 'APPROVED'">
+                <summary>Publicar no YouTube e TikTok <small>{{ sentSummary(c) }}</small></summary>
+                <app-publish-panel [clip]="c" (changed)="afterPublish()" />
+              </details>
+            }
             <div class="format-row">
               <div class="format-tabs" role="radiogroup" aria-label="Formato do clip">
                 @for (t of templates; track t.id) {
@@ -249,92 +289,99 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
               }
             </div>
 
-            <div class="cue-head">
-              <h3>Legendas <small>{{ cues().length }}</small></h3>
-              <div class="cue-head-actions">
-                <button class="btn small" type="button" [disabled]="!cues().length || highlighting()"
-                        title="Pinta 1 ou 2 palavras fortes por legenda. Não mexe nas que já coloriste."
-                        (click)="highlight()">Destacar palavras</button>
-                <button class="btn small" type="button" (click)="addCue(c, video)">Adicionar no tempo atual</button>
-              </div>
-            </div>
-            <div class="sub-styles" role="radiogroup" aria-label="Estilo das legendas">
-              @for (look of subLooks; track look.id) {
-                <button type="button" role="radio" [attr.aria-checked]="subStyle() === look.id" [class.on]="subStyle() === look.id"
-                        [class]="'sub-style sub-style-' + look.id" (click)="subStyle.set(look.id); saved.set(false)"><span>{{ look.label }}</span></button>
-              }
-            </div>
-            <div class="cue-list" role="list">
-              @for (cue of cues(); track cue.key) {
-                <div class="cue" role="listitem" [id]="'cue-' + cue.key" [class.active]="isCurrent(cue)"
-                     [class.selected]="selected() === cue.key" [class.invalid]="cueProblem(c, cue)">
-                  <button class="cue-at" type="button" [attr.aria-label]="'Ir para ' + clock(cue.start)"
-                          (click)="selectCue(cue, video)">{{ clock(cue.start) }}</button>
-                  <div class="cue-text">
-                    <input type="text" maxlength="120" placeholder="Escreve a legenda"
-                           [attr.aria-label]="'Texto da legenda aos ' + clock(cue.start)" [value]="cue.text"
-                           (focus)="selectCue(cue, video)" (keydown.enter)="focusNext($event, cue)"
-                           (input)="editCue(cue.key, { text: $any($event.target).value })" />
-                  </div>
-                  @if (selected() === cue.key) {
-                    <div class="cue-style">
-                      <div class="word-chips" role="group" aria-label="Escolhe uma palavra para destacar">
-                        @for (word of words(cue); track $index; let w = $index) {
-                          <button class="word-chip" type="button" [class.chosen]="chosenWord() === w"
-                                  [class.big]="styleOf(cue, w)?.big" [class.bold]="styleOf(cue, w)?.bold"
-                                  [style.color]="hexOf(cue, w)" [attr.aria-pressed]="chosenWord() === w"
-                                  (click)="chosenWord.set(w)">{{ word }}</button>
-                        }
-                      </div>
-                      @if (chosenWord() !== null && chosenWord()! < words(cue).length) {
-                        <div class="word-tools">
-                          <button class="swatch" type="button" style="background:#fff" aria-label="Sem cor"
-                                  [class.on]="!styleOf(cue, chosenWord()!)?.color" (click)="styleWord(cue, { color: null })"></button>
-                          @for (color of wordColors; track color.id) {
-                            <button class="swatch" type="button" [style.background]="color.hex" [attr.aria-label]="color.label"
-                                    [class.on]="styleOf(cue, chosenWord()!)?.color === color.id"
-                                    (click)="styleWord(cue, { color: color.id })"></button>
-                          }
-                          <button class="btn small" type="button" [class.primary]="styleOf(cue, chosenWord()!)?.bold"
-                                  [attr.aria-pressed]="!!styleOf(cue, chosenWord()!)?.bold"
-                                  (click)="styleWord(cue, { bold: !styleOf(cue, chosenWord()!)?.bold })">Negrito</button>
-                          <button class="btn small" type="button" [class.primary]="styleOf(cue, chosenWord()!)?.big"
-                                  [attr.aria-pressed]="!!styleOf(cue, chosenWord()!)?.big"
-                                  (click)="styleWord(cue, { big: !styleOf(cue, chosenWord()!)?.big })">Maior</button>
-                        </div>
-                      } @else if (words(cue).length) {
-                        <p class="muted cue-hint">Clica numa palavra para mudar a cor, o tamanho ou pôr a negrito.</p>
-                      }
-                      <div class="emoji-picks" role="group" aria-label="Adicionar emoji à legenda">
-                        @for (e of quickEmoji; track e) {
-                          <button type="button" (click)="addCueEmoji(cue, e)">{{ e }}</button>
-                        }
-                      </div>
-                    </div>
-                    <div class="cue-times">
-                      @for (edge of edges; track edge.field) {
-                        <div class="cue-edge">
-                          <span>{{ edge.label }}</span>
-                          <button class="btn small" type="button" [attr.aria-label]="edge.label + ' 0,1 s mais cedo'"
-                                  (click)="nudge(cue, edge.field, -0.1, video)">−</button>
-                          <input type="number" min="0" step="0.1" [attr.aria-label]="edge.label + ' em segundos'"
-                                 [value]="cue[edge.field]" (change)="setEdge(cue, edge.field, seconds($any($event.target).value), video)" />
-                          <button class="btn small" type="button" [attr.aria-label]="edge.label + ' 0,1 s mais tarde'"
-                                  (click)="nudge(cue, edge.field, 0.1, video)">+</button>
-                          <button class="link-btn" type="button" (click)="setEdge(cue, edge.field, videoNow(video), video)">Usar tempo atual</button>
-                        </div>
-                      }
-                      <button class="link-btn cue-remove" type="button" aria-label="Remover legenda" (click)="removeCue(cue.key)">Remover legenda</button>
-                    </div>
-                  }
-                  @if (cueProblem(c, cue); as problem) {
-                    <div class="cue-problem" role="alert">{{ problem }}</div>
-                  }
+            @if (subtitlesOn()) {
+              <div class="cue-head">
+                <h3>Legendas <small>{{ cues().length }}</small></h3>
+                <div class="cue-head-actions">
+                  <button class="btn small" type="button" [disabled]="!cues().length || highlighting()"
+                          title="Pinta 1 ou 2 palavras fortes por legenda. Não mexe nas que já coloriste."
+                          (click)="highlight()">Destacar palavras</button>
+                  <button class="btn small" type="button" (click)="addCue(c, video)">Adicionar no tempo atual</button>
                 </div>
-              } @empty {
-                <p class="muted cue-empty">Este clip não tem legendas. Põe o vídeo no sítio certo e adiciona a primeira.</p>
-              }
-            </div>
+              </div>
+              <div class="sub-styles" role="radiogroup" aria-label="Estilo das legendas">
+                @for (look of subLooks; track look.id) {
+                  <button type="button" role="radio" [attr.aria-checked]="subStyle() === look.id" [class.on]="subStyle() === look.id"
+                          [class]="'sub-style sub-style-' + look.id" (click)="subStyle.set(look.id); saved.set(false)"><span>{{ look.label }}</span></button>
+                }
+              </div>
+              <div class="cue-list" role="list">
+                @for (cue of cues(); track cue.key) {
+                  <div class="cue" role="listitem" [id]="'cue-' + cue.key" [class.active]="isCurrent(cue)"
+                       [class.selected]="selected() === cue.key" [class.invalid]="cueProblem(c, cue)">
+                    <button class="cue-at" type="button" [attr.aria-label]="'Ir para ' + clock(cue.start)"
+                            (click)="selectCue(cue, video)">{{ clock(cue.start) }}</button>
+                    <div class="cue-text">
+                      <input type="text" maxlength="120" placeholder="Escreve a legenda"
+                             [attr.aria-label]="'Texto da legenda aos ' + clock(cue.start)" [value]="cue.text"
+                             (focus)="selectCue(cue, video)" (keydown.enter)="focusNext($event, cue)"
+                             (input)="editCue(cue.key, { text: $any($event.target).value })" />
+                    </div>
+                    @if (selected() === cue.key) {
+                      <div class="cue-style">
+                        <div class="word-chips" role="group" aria-label="Escolhe uma palavra para destacar">
+                          @for (word of words(cue); track $index; let w = $index) {
+                            <button class="word-chip" type="button" [class.chosen]="chosenWord() === w"
+                                    [class.big]="styleOf(cue, w)?.big" [class.bold]="styleOf(cue, w)?.bold"
+                                    [style.color]="hexOf(cue, w)" [attr.aria-pressed]="chosenWord() === w"
+                                    (click)="chosenWord.set(w)">{{ word }}</button>
+                          }
+                        </div>
+                        @if (chosenWord() !== null && chosenWord()! < words(cue).length) {
+                          <div class="word-tools">
+                            <button class="swatch" type="button" style="background:#fff" aria-label="Sem cor"
+                                    [class.on]="!styleOf(cue, chosenWord()!)?.color" (click)="styleWord(cue, { color: null })"></button>
+                            @for (color of wordColors; track color.id) {
+                              <button class="swatch" type="button" [style.background]="color.hex" [attr.aria-label]="color.label"
+                                      [class.on]="styleOf(cue, chosenWord()!)?.color === color.id"
+                                      (click)="styleWord(cue, { color: color.id })"></button>
+                            }
+                            <button class="btn small" type="button" [class.primary]="styleOf(cue, chosenWord()!)?.bold"
+                                    [attr.aria-pressed]="!!styleOf(cue, chosenWord()!)?.bold"
+                                    (click)="styleWord(cue, { bold: !styleOf(cue, chosenWord()!)?.bold })">Negrito</button>
+                            <button class="btn small" type="button" [class.primary]="styleOf(cue, chosenWord()!)?.big"
+                                    [attr.aria-pressed]="!!styleOf(cue, chosenWord()!)?.big"
+                                    (click)="styleWord(cue, { big: !styleOf(cue, chosenWord()!)?.big })">Maior</button>
+                          </div>
+                        } @else if (words(cue).length) {
+                          <p class="muted cue-hint">Clica numa palavra para mudar a cor, o tamanho ou pôr a negrito.</p>
+                        }
+                        <div class="emoji-picks" role="group" aria-label="Adicionar emoji à legenda">
+                          @for (e of quickEmoji; track e) {
+                            <button type="button" (click)="addCueEmoji(cue, e)">{{ e }}</button>
+                          }
+                        </div>
+                      </div>
+                      <div class="cue-times">
+                        @for (edge of edges; track edge.field) {
+                          <div class="cue-edge">
+                            <span>{{ edge.label }}</span>
+                            <button class="btn small" type="button" [attr.aria-label]="edge.label + ' 0,1 s mais cedo'"
+                                    (click)="nudge(cue, edge.field, -0.1, video)">−</button>
+                            <input type="number" min="0" step="0.1" [attr.aria-label]="edge.label + ' em segundos'"
+                                   [value]="cue[edge.field]" (change)="setEdge(cue, edge.field, seconds($any($event.target).value), video)" />
+                            <button class="btn small" type="button" [attr.aria-label]="edge.label + ' 0,1 s mais tarde'"
+                                    (click)="nudge(cue, edge.field, 0.1, video)">+</button>
+                            <button class="link-btn" type="button" (click)="setEdge(cue, edge.field, videoNow(video), video)">Usar tempo atual</button>
+                          </div>
+                        }
+                        <button class="link-btn cue-remove" type="button" aria-label="Remover legenda" (click)="removeCue(cue.key)">Remover legenda</button>
+                      </div>
+                    }
+                    @if (cueProblem(c, cue); as problem) {
+                      <div class="cue-problem" role="alert">{{ problem }}</div>
+                    }
+                  </div>
+                } @empty {
+                  <p class="muted cue-empty">Este clip não tem legendas. Põe o vídeo no sítio certo e adiciona a primeira.</p>
+                }
+              </div>
+            } @else {
+              <div class="subs-off">
+                <span>Legendas desligadas: não aparecem no vídeo.{{ cues().length ? ' O texto de ' + cues().length + ' legendas fica guardado.' : '' }}</span>
+                <button class="link-btn" type="button" (click)="subtitlesOn.set(true); saved.set(false)">Ligar legendas</button>
+              </div>
+            }
 
 
             <details class="studio-more" (toggle)="toggleBackground($event, c, video)">
@@ -496,13 +543,14 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
                        (input)="hashtags.set($any($event.target).value); saved.set(false)" />
               </label>
             </details>
+
           </section>
 
           @if (c.duration_seconds; as total) {
             <div class="timeline" (click)="timelineSeek($event, video, total)">
               <span class="timeline-end">0:00</span>
               <div class="timeline-track" #track>
-                @for (cue of cues(); track cue.key) {
+                @for (cue of subtitlesOn() ? cues() : []; track cue.key) {
                   @if (cueProblem(c, cue) === null) {
                     <button class="timeline-cue" type="button" [class.selected]="selected() === cue.key"
                             [class.active]="isCurrent(cue)" [style.left.%]="percent(cue.start, total)"
@@ -537,10 +585,13 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
 export class ClipsPage implements OnInit {
   private api = inject(Api);
   private events = inject(Events);
+  private work = inject(WorkState);
+  private route = inject(ActivatedRoute);
+  private wanted: string | null = null; // ?clip=<id>: opened once the list has it
   private dialog = viewChild.required<ElementRef<HTMLDialogElement>>('player');
   private video = viewChild<ElementRef<HTMLVideoElement>>('video');
 
-  protected readonly statuses = Object.keys(CLIP_STATUS_LABEL).filter((s) => s !== 'PUBLISHED') as ClipStatus[];
+  protected readonly statuses = Object.keys(CLIP_STATUS_LABEL) as ClipStatus[];
   protected rows = signal<Clip[]>([]);
   protected streamers = signal<Streamer[]>([]);
   protected streamerId = signal('');
@@ -656,6 +707,9 @@ export class ClipsPage implements OnInit {
   }
 
   async ngOnInit(): Promise<void> {
+    const q = this.route.snapshot.queryParamMap;
+    if (q.get('estado') && (this.statuses as string[]).includes(q.get('estado')!)) this.status.set(q.get('estado')!);
+    this.wanted = q.get('clip');
     try {
       this.streamers.set(await this.api.streamers());
     } catch (e) {
@@ -678,6 +732,11 @@ export class ClipsPage implements OnInit {
           sort: this.sort(),
         }),
       );
+      if (this.wanted) {
+        const found = this.rows().find((r) => r.id === this.wanted);
+        this.wanted = null;
+        if (found?.has_video) this.open(found);
+      }
       const open = this.current();
       if (open?.subtitles?.length && !this.cues().length && !this.cuesTouched && !this.busy(open)) this.setCues(open.subtitles); // just transcribed
       this.now.set(Date.now());
@@ -1155,7 +1214,7 @@ export class ClipsPage implements OnInit {
   shortcut(event: KeyboardEvent): void {
     const c = this.current();
     if (!c || event.ctrlKey || event.metaKey || event.altKey) return;
-    if ((event.target as HTMLElement).closest('input, textarea')) return; // typing, not a shortcut
+    if ((event.target as HTMLElement).closest('input, textarea, select')) return; // typing, not a shortcut
     const key = event.key.toLowerCase();
     if (key === 'a') void this.review(c, 'APPROVED');
     else if (key === 'r') void this.review(c, 'REJECTED');
@@ -1182,6 +1241,23 @@ export class ClipsPage implements OnInit {
     const s = Math.floor(seconds);
     return `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
   }
+  protected sentSummary(c: Clip): string {
+    const done = c.publications.filter((p) => p.status === 'PUBLISHED').map((p) => shortChannel(p.account_name, p.platform));
+    const going = c.publications.filter((p) => p.status === 'QUEUED' || p.status === 'UPLOADING').length;
+    const failed = c.publications.filter((p) => p.status === 'FAILED').length;
+    return [done.length ? 'enviado para ' + done.join(', ') : '', going ? going + ' a enviar' : '',
+      failed ? failed + ' falhou' : ''].filter(Boolean).join(', ');
+  }
+  protected sent = (c: Clip) => c.publications.some((p) => p.status !== 'FAILED');
+  protected channel = (name: string | null, platform = 'youtube') => shortChannel(name, platform);
+  protected privacyLabel = (p: PublicationPrivacy) => PRIVACY_LABEL[p];
+  protected pubLabel = (s: PublicationStatus) => PUBLICATION_STATUS_LABEL[s];
+
+  afterPublish(): void {
+    void this.load();
+    void this.work.refresh();
+  }
+
   protected reviewable = (c: Clip) => ['READY_FOR_REVIEW', 'APPROVED', 'REJECTED'].includes(c.status);
   protected statusLabel = (s: ClipStatus) => CLIP_STATUS_LABEL[s] ?? s;
   protected platform = (p: string) => PLATFORM_LABEL[p as keyof typeof PLATFORM_LABEL] ?? p;

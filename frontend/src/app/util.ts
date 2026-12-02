@@ -1,5 +1,5 @@
 import { HttpErrorResponse } from '@angular/common/http';
-import { ClipStatus, Platform } from './models';
+import { ClipStatus, Platform, PublicationPrivacy, PublicationStatus } from './models';
 
 export const PLATFORM_LABEL: Record<Platform, string> = {
   twitch: 'Twitch',
@@ -14,9 +14,25 @@ export const CLIP_STATUS_LABEL: Record<ClipStatus, string> = {
   READY_FOR_REVIEW: 'Por rever',
   APPROVED: 'Aprovado',
   REJECTED: 'Rejeitado',
-  PUBLISHED: 'Publicado',
+  PUBLISHED: 'Enviado',
   FAILED: 'Falhou',
 };
+
+/** "Enviado", not "Publicado": while public is blocked, everything sent is private or unlisted. */
+export const PUBLICATION_STATUS_LABEL: Record<PublicationStatus, string> = {
+  QUEUED: 'Na fila',
+  UPLOADING: 'A enviar…',
+  PUBLISHED: 'Enviado',
+  FAILED: 'Falhou',
+};
+
+export const PRIVACY_LABEL: Record<PublicationPrivacy, string> = { private: 'Privado', unlisted: 'Não listado', draft: 'Rascunho' };
+
+/** Short channel name for chips: "ClipRush Portugal" -> "ClipRush PT". */
+export function shortChannel(name: string | null, platform: string = 'youtube'): string {
+  const short = (name ?? 'Conta').replace(/\bPortugal\b/, 'PT');
+  return platform === 'tiktok' ? `TikTok ${short}` : short;
+}
 
 export function formatDuration(totalSeconds: number): string {
   const s = Math.max(0, Math.floor(totalSeconds));

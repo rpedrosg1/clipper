@@ -3,8 +3,8 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 import { RouterLink } from '@angular/router';
 import { Api } from '../api';
 import { Events } from '../events';
-import { AuditEntry, Moment, Overview as OverviewData } from '../models';
-import { PLATFORM_LABEL, RECORDING_LABEL, errorMessage, formatDuration, formatRelative } from '../util';
+import { AuditEntry, Moment, Overview as OverviewData, PublicationPrivacy, PublicationStatus } from '../models';
+import { PLATFORM_LABEL, PRIVACY_LABEL, PUBLICATION_STATUS_LABEL, RECORDING_LABEL, errorMessage, formatDuration, formatRelative } from '../util';
 
 const MOMENT_TYPE: Record<string, string> = {
   combined: 'vários sinais',
@@ -26,13 +26,71 @@ const FIELD_LABEL: Record<string, string> = {
   imports: [RouterLink],
   template: `
     <h1>Visão geral</h1>
-    <p class="sub">Quem está em direto agora e o que aconteceu entretanto.</p>
+    <p class="sub">O que espera por ti, o que já foi enviado e quem está em direto.</p>
 
     @if (error()) {
       <div class="banner" role="alert">{{ error() }}</div>
     }
 
-    <h2 style="margin-top:0">Em direto</h2>
+    @if (data()?.pipeline; as p) {
+      <ol class="pipeline" aria-label="Do momento à publicação">
+        <li>
+          <a routerLink="/momentos" [class.waiting]="p.moments_to_rate > 0">
+            <b>{{ p.moments_to_rate }}</b><span>momentos por avaliar</span>
+          </a>
+        </li>
+        <li>
+          <a routerLink="/clips" [queryParams]="{ estado: 'READY_FOR_REVIEW' }" [class.waiting]="p.clips_to_review > 0">
+            <b>{{ p.clips_to_review }}</b><span>clips por rever</span>
+          </a>
+        </li>
+        <li>
+          <a routerLink="/clips" [queryParams]="{ estado: 'APPROVED' }" [class.waiting]="p.approved_to_send > 0">
+            <b>{{ p.approved_to_send }}</b><span>aprovados por enviar</span>
+          </a>
+        </li>
+        <li>
+          <a routerLink="/publicacoes">
+            <b>{{ p.sent_7d }}</b><span>enviados nos últimos 7 dias</span>
+          </a>
+        </li>
+      </ol>
+      @if (p.sending || p.failed) {
+        <p class="pipeline-note">
+          @if (p.sending) { <span>{{ p.sending }} a enviar agora.</span> }
+          @if (p.failed) {
+            <a routerLink="/publicacoes" [queryParams]="{ estado: 'FAILED' }" class="warn-link">
+              {{ p.failed === 1 ? '1 envio falhou' : p.failed + ' envios falharam' }}: ver e tentar de novo</a>
+          }
+        </p>
+      }
+    }
+
+    @if (data()?.recent_publications?.length) {
+      <h2>Últimos envios</h2>
+      <ul class="feed">
+        @for (r of data()!.recent_publications; track r.id) {
+          <li>
+            <time [attr.datetime]="r.at">{{ relative(r.at) }}</time>
+            <span>
+              <a routerLink="/clips" [queryParams]="{ clip: r.clip_id }">{{ r.title }}</a>{{ " " }}
+              <span class="muted">({{ r.username }})</span> para <b>{{ r.account_name }}</b>,
+              {{ privacy(r.privacy).toLowerCase() }}:
+              @if (r.url) {
+                <a [href]="r.url" target="_blank" rel="noopener noreferrer">abrir no YouTube ↗</a>
+              } @else if (r.privacy === 'draft' && r.status === 'PUBLISHED') {
+                <span>enviado ao TikTok (confirma na app)</span>
+              } @else {
+                <span [class.warn-text]="r.status === 'FAILED'">{{ pubStatus(r.status).toLowerCase() }}</span>
+              }
+            </span>
+          </li>
+        }
+      </ul>
+      <p><a routerLink="/publicacoes">Ver todas as publicações ›</a></p>
+    }
+
+    <h2>Em direto</h2>
     <section class="board" aria-live="polite">
       @for (s of data()?.live_now ?? []; track s.streamer_id) {
         <div class="board-row">
@@ -40,7 +98,9 @@ const FIELD_LABEL: Record<string, string> = {
           <a class="board-name" [href]="s.stream_url" target="_blank" rel="noopener noreferrer">{{ s.username }}</a>
           <span class="board-time" [attr.aria-label]="'Em direto há ' + elapsed(s.started_at)">{{ elapsed(s.started_at) }}</span>
           <span class="board-title">
-            @if (s.recording_status) {
+            @if (s.not_recording) {
+              <a class="pill muted-pill" routerLink="/streamers" [attr.title]="'Este direto não está a ser gravado: ' + s.not_recording">não grava: {{ s.not_recording }}</a>
+            } @else if (s.recording_status) {
               <span class="pill" [class.live]="s.recording_status === 'RECORDING'">{{ recLabel[s.recording_status] }}</span>
             }
             {{ platform(s.platform) }}{{ s.title ? ' · ' + s.title : '' }}
@@ -70,21 +130,21 @@ const FIELD_LABEL: Record<string, string> = {
       </ul>
     }
 
-    <h2>Momentos recentes</h2>
+    <h2>Por avaliar</h2>
     <ul class="feed">
       @for (m of moments(); track m.id) {
         <li>
           <time [attr.datetime]="m.event_at">{{ relative(m.event_at) }}</time>
           <span>
-            <b>{{ m.username }}</b> · {{ momentType(m.event_type) }} · {{ pct(m.engagement) }}
-            @if (m.rating === 'good') { · 👍 } @else if (m.rating === 'bad') { · 👎 }
+            <b>{{ m.username }}</b>, {{ momentType(m.event_type) }}, {{ pct(m.engagement) }}
+            @if (!m.has_footage) { <span class="muted">(sem vídeo)</span> }
           </span>
         </li>
       } @empty {
-        <li class="muted">Ainda sem momentos. Aparecem quando um direto gravado tem um pico de chat, reações ou som.</li>
+        <li class="muted">Nada por avaliar. Os momentos aparecem quando um direto gravado tem um pico de chat, reações ou som.</li>
       }
     </ul>
-    <p><a routerLink="/momentos">Ver e avaliar todos os momentos ›</a></p>
+    <p><a routerLink="/momentos">Avaliar os momentos ›</a></p>
 
     <h2>Atividade recente</h2>
     <ul class="feed">
@@ -133,7 +193,7 @@ export class Overview implements OnInit {
       const [overview, activity, moments] = await Promise.all([
         this.api.overview(),
         this.api.audit(12),
-        this.api.moments({ sort: 'recent' }),
+        this.api.moments({ sort: 'recent', rating: 'unrated' }),
       ]);
       this.moments.set(moments.slice(0, 5));
       this.skew = new Date(overview.server_time).getTime() - Date.now();
@@ -148,6 +208,8 @@ export class Overview implements OnInit {
   }
 
   protected platform = (p: keyof typeof PLATFORM_LABEL) => PLATFORM_LABEL[p];
+  protected privacy = (p: PublicationPrivacy) => PRIVACY_LABEL[p] ?? p;
+  protected pubStatus = (s: PublicationStatus) => PUBLICATION_STATUS_LABEL[s] ?? s;
   protected pct = (v: number) => `${Math.round(v * 100)}%`;
   protected momentType = (t: string) => MOMENT_TYPE[t] ?? t;
   protected relative = (iso: string) => formatRelative(iso, this.now());
@@ -197,9 +259,21 @@ export class Overview implements OnInit {
       case 'clip.reviewed':
         return d['status'] === 'APPROVED' ? 'Clip aprovado' : d['status'] === 'REJECTED' ? 'Clip rejeitado' : 'Clip de volta a rever';
       case 'clip.deleted': return 'Clip apagado';
+      case 'publication.requested':
+        return `Clip posto na fila para ${d['account'] ?? 'o YouTube'} (${PRIVACY_LABEL[d['privacy'] as PublicationPrivacy]?.toLowerCase() ?? d['privacy']})`;
+      case 'publication.published': return `Clip enviado para ${d['account'] ?? 'o YouTube'}`;
+      case 'publication.delivered': return `Rascunho entregue na caixa de entrada do TikTok (${d['account'] ?? ''})`;
+      case 'publication.retried': return `Envio para ${d['account'] ?? 'o YouTube'} tentado de novo`;
+      case 'publication.cancelled': return `Envio para ${d['account'] ?? 'o YouTube'} cancelado`;
       case 'integration.twitch_chat.connect_started': return 'Ligação do chat da Twitch iniciada';
       case 'integration.twitch_chat.connected': return `Chat da Twitch ligado${d['login'] ? ' (' + d['login'] + ')' : ''}`;
       case 'integration.twitch_chat.disconnected': return 'Chat da Twitch desligado';
+      case 'integration.youtube.connect_started': return 'Ligação de um canal do YouTube iniciada';
+      case 'integration.youtube.connected': return `Canal do YouTube ligado${d['title'] ? ' (' + d['title'] + ')' : ''}`;
+      case 'integration.youtube.disconnected': return 'Canal do YouTube desligado';
+      case 'integration.tiktok.connect_started': return 'Ligação de uma conta do TikTok iniciada';
+      case 'integration.tiktok.connected': return `Conta do TikTok ligada${d['title'] ? ' (' + d['title'] + ')' : ''}`;
+      case 'integration.tiktok.disconnected': return 'Conta do TikTok desligada';
       default: return a.action;
     }
   }

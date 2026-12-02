@@ -164,7 +164,20 @@ async def main():
             }})()""")
             await asyncio.sleep(2.5)
             check("login", await p.js("location.pathname") == "/")
-            check("visão geral mostra 'Momentos recentes'", await p.js("document.body.innerText.includes('Momentos recentes')"))
+            check("visão geral mostra 'Por avaliar'", await p.js("[...document.querySelectorAll('main h2')].some(h => h.innerText.trim() === 'Por avaliar')"))
+            check("pontuação sem espaços a mais (números de largura fixa só nos números)",
+                  await p.js("getComputedStyle(document.body).fontVariantNumeric === 'normal'"))
+            check("visão geral: caminho do momento ao YouTube com 4 passos e ligações",
+                  await p.js("document.querySelectorAll('.pipeline li a[href]').length === 4"))
+            check("menu: Publicações, Canais e contas, Deteção, Histórico de diretos",
+                  await p.js("['Publicações', 'Canais e contas', 'Deteção', 'Histórico de diretos'].every(t => "
+                             "[...document.querySelectorAll('nav a')].some(a => a.innerText.trim().startsWith(t)))"))
+            # Publicações: only looked at (nothing is sent or retried)
+            await p.goto(BASE + "/publicacoes")
+            check("Publicações: tabela com canal, visibilidade e onde ver",
+                  await p.js("['Canal', 'Visibilidade', 'Onde ver'].every(t => document.querySelector('main thead').innerText.includes(t))"))
+            await p.shot("1b-publicacoes.png")
+            await p.goto(BASE + "/")
             check("atividade sem nomes técnicos (recording./moment.)",
                   not await p.js("/\\b(recording|moment|integration)\\.[a-z_.]+/.test(document.querySelector('main').innerText)"))
             await p.shot("1-visao-geral.png")
@@ -195,46 +208,54 @@ async def main():
             rows = await p.js("document.querySelectorAll('main tbody tr').length")
             check(f"lista de momentos ({rows} linhas)", rows and rows > 0)
             check("hora relativa ('há …' / 'agora' / 'ontem')", await p.js("/há |agora|ontem|anteontem/.test(document.querySelector('main tbody').innerText)"))
+            check("Momentos: vídeo apagado aparece como selo curto, sem o texto longo",
+                  await p.js("![...document.querySelectorAll('main .m-error')].some(e => e.innerText.startsWith('Vídeo apagado'))"))
             await p.shot("2-momentos.png")
 
             async def open_first():
+                # moments past the retention limit have no video (no "Ver"): then nothing opens
+                if not await p.js("[...document.querySelectorAll('main tbody button')].some(b => b.innerText.includes('Ver'))"):
+                    return False
                 await p.js("[...document.querySelectorAll('main tbody button')].find(b => b.innerText.includes('Ver')).click()")
                 await asyncio.sleep(1.5)
                 return await p.js("document.querySelector('dialog.player').open")
 
-            check("Ver abre a janela do vídeo", await open_first())
-            check("a janela tem o vídeo", await p.js("!!document.querySelector('dialog.player video')"))
-            await p.shot("3-janela-video.png")
+            if not await open_first():
+                print("SKIP janela do vídeo dos momentos: nenhum momento na lista ainda tem vídeo")
+            else:
+                check("Ver abre a janela do vídeo", True)
+                check("a janela tem o vídeo", await p.js("!!document.querySelector('dialog.player video')"))
+                await p.shot("3-janela-video.png")
 
-            await p.key("Escape", "Escape", 27)
-            await asyncio.sleep(0.6)
-            check("Esc fecha a janela", not await p.js("document.querySelector('dialog.player').open"))
-            check("vídeo removido ao fechar (parou de tocar)", not await p.js("!!document.querySelector('dialog.player video')"))
+                await p.key("Escape", "Escape", 27)
+                await asyncio.sleep(0.6)
+                check("Esc fecha a janela", not await p.js("document.querySelector('dialog.player').open"))
+                check("vídeo removido ao fechar (parou de tocar)", not await p.js("!!document.querySelector('dialog.player video')"))
 
-            await open_first()
-            await p.js("[...document.querySelectorAll('dialog.player button')].find(b => b.innerText.includes('Fechar')).click()")
-            await asyncio.sleep(0.6)
-            check("botão ✕ Fechar fecha a janela", not await p.js("document.querySelector('dialog.player').open"))
+                await open_first()
+                await p.js("[...document.querySelectorAll('dialog.player button')].find(b => b.innerText.includes('Fechar')).click()")
+                await asyncio.sleep(0.6)
+                check("botão ✕ Fechar fecha a janela", not await p.js("document.querySelector('dialog.player').open"))
 
-            await open_first()
-            await p.click_at(8, 8)  # backdrop corner
-            await asyncio.sleep(0.6)
-            check("clique fora da janela fecha-a", not await p.js("document.querySelector('dialog.player').open"))
+                await open_first()
+                await p.click_at(8, 8)  # backdrop corner
+                await asyncio.sleep(0.6)
+                check("clique fora da janela fecha-a", not await p.js("document.querySelector('dialog.player').open"))
 
-            await open_first()
-            await p.click_at(700, 500)  # inside the video area
-            await asyncio.sleep(0.6)
-            check("clique dentro da janela NÃO a fecha", await p.js("document.querySelector('dialog.player').open"))
-            await p.key("Escape", "Escape", 27)
-            await asyncio.sleep(0.5)
+                await open_first()
+                await p.click_at(700, 500)  # inside the video area
+                await asyncio.sleep(0.6)
+                check("clique dentro da janela NÃO a fecha", await p.js("document.querySelector('dialog.player').open"))
+                await p.key("Escape", "Escape", 27)
+                await asyncio.sleep(0.5)
 
-            await open_first()
-            await p.js("[...document.querySelectorAll('dialog.player button')].find(b => b.innerText.includes('pico')).click()")
-            await asyncio.sleep(1.5)
-            t = await p.js("document.querySelector('dialog.player video').currentTime")
-            check(f"'Ir para o pico' salta para ~35 s (está em {t:.1f} s)", t is not None and 33 <= t <= 40)
-            await p.key("Escape", "Escape", 27)
-            await asyncio.sleep(0.5)
+                await open_first()
+                await p.js("[...document.querySelectorAll('dialog.player button')].find(b => b.innerText.includes('pico')).click()")
+                await asyncio.sleep(1.5)
+                t = await p.js("document.querySelector('dialog.player video').currentTime")
+                check(f"'Ir para o pico' salta para ~35 s (está em {t:.1f} s)", t is not None and 33 <= t <= 40)
+                await p.key("Escape", "Escape", 27)
+                await asyncio.sleep(0.5)
 
             # sort by score from the column header, remembered after a reload
             scores = "[...document.querySelectorAll('main tbody .m-score b')].map(b => parseInt(b.innerText))"
@@ -362,7 +383,7 @@ async def main():
                 await p.js("document.querySelector('dialog.format-picker').close()")
             check("menu tem 'Clips'", await p.js("[...document.querySelectorAll('nav a')].some(a => a.innerText.trim() === 'Clips')"))
             await p.goto(BASE + "/clips")
-            check("Clips: filtros e colunas", await p.js("document.querySelectorAll('main .field').length === 6 && document.querySelector('main thead').innerText.includes('Rever')"))
+            check("Clips: filtros e colunas", await p.js("document.querySelectorAll('main .field').length === 6 && document.querySelector('main thead').innerText.includes('Rever') && document.querySelector('main thead').innerText.includes('Enviado para')"))
             await p.shot("8-clips.png")
             if await p.js("[...document.querySelectorAll('main tbody button')].some(b => b.innerText.includes('Ver'))"):
                 await p.js("[...document.querySelectorAll('main tbody button')].find(b => b.innerText.includes('Ver')).click()")
@@ -373,6 +394,37 @@ async def main():
                 check("Clips: pré-visualização em formato vertical", box)
                 check("Clips: formato e legendas no editor", await p.js("document.querySelectorAll('.format-tabs button').length === 4 && !!document.querySelector('.format-switch input')"))
                 check("Clips: campo do título do vídeo", await p.js("document.querySelector('.clip-texts').innerText.includes('Título no topo')"))
+                # Publishing (M8): only looked at, never sent.
+                check("Clips: secção 'Publicar no YouTube' no editor",
+                      await p.js("[...document.querySelectorAll('.studio-more summary')].some(s => s.innerText.includes('Publicar no YouTube'))"))
+                if await p.js("['Aprovado', 'Enviado'].includes(document.querySelector('.studio-head .pill').innerText.trim())"):
+                    for _ in range(10):
+                        if await p.js("!!document.querySelector('.publish-form select') || document.querySelector('.publish-panel').innerText.includes('Nenhum canal')"):
+                            break
+                        await asyncio.sleep(0.3)
+                    check("Clips: publicar mostra os canais e não deixa escolher Público",
+                          await p.js("document.querySelector('.publish-panel').innerText.includes('Nenhum canal') || "
+                                     "(![...document.querySelectorAll('.publish-form option')].some(o => o.innerText.startsWith('Público') && !o.disabled) "
+                                     "&& [...document.querySelectorAll('.publish-form select')].filter(x => x.querySelector('option[value=private]'))"
+                                     ".every(x => x.value === 'private'))"))
+                    await p.js("document.querySelector('.publish-panel').scrollIntoView({block: 'start'})")
+                    await p.shot("9p-publicar.png")
+                # U3: the publish section is open only while the clip is approved and not sent yet
+                check("Clips: secção de publicação aberta só em 'Aprovado'",
+                      await p.js("(() => { const d = document.querySelector('.publish-panel'); if (!d) return true;"
+                                 " return d.open === (document.querySelector('.studio-head .pill').innerText.trim() === 'Aprovado'); })()"))
+                # U2: subtitles off hide the subtitle editing (draft only: switched back at once)
+                switch = "document.querySelector('.format-switch input')"
+                if await p.js(f"{switch}.checked"):
+                    await p.js(f"{switch}.click()")
+                    await asyncio.sleep(0.4)
+                    check("Clips: legendas desligadas escondem a lista e os estilos",
+                          await p.js("!document.querySelector('.cue-list') && !document.querySelector('.sub-styles') && !!document.querySelector('.subs-off')"))
+                    await p.shot("9s-legendas-desligadas.png")
+                    await p.js(f"{switch}.click()")
+                    await asyncio.sleep(0.4)
+                    check("Clips: ligar de novo repõe as legendas (sem alterações por guardar)",
+                          await p.js("!!document.querySelector('.cue-list') && !document.querySelector('.studio-foot').innerText.includes('por guardar')"))
                 await p.shot("9-clip-video.png")
                 if await p.js("document.querySelectorAll('.cue-list .cue').length") > 0:
                     await p.js("document.querySelectorAll('.cue-list .cue-at')[2].click()")
@@ -517,6 +569,8 @@ async def main():
                       await p.js("!!document.querySelector('main .viewers')?.innerText.includes('a ver')"))
             check("Streamers: interruptor geral das gravações (só olha)",
                   await p.js("!!document.querySelector('.pause-bar input[role=switch]')"))
+            check("Streamers: diz quantos têm a gravação ligada (ou avisa que nenhum tem)",
+                  await p.js("/com gravação ligada|Nenhum streamer tem|em pausa/.test(document.querySelector('.pause-bar').innerText)"))
             await p.shot("7-streamers.png")
 
             await p.goto(BASE + "/temas")
@@ -554,8 +608,8 @@ async def main():
             await p.goto(BASE + "/momentos", wait=3)
             await show_all_moments()
             for _ in range(8):
-                await p.js("[...document.querySelectorAll('main tbody button')].find(b => b.innerText.includes('Ver')).click()")
-                await asyncio.sleep(0.8)
+                if not await open_first():  # no moment with video left (retention)
+                    break
                 await p.key("Escape", "Escape", 27)
                 await asyncio.sleep(0.3)
             t0 = time.time()

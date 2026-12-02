@@ -83,9 +83,16 @@ class Settings(BaseSettings):
     clip_whisper_model: str = "small"
     clips_max_total_gb: float = 20.0             # no new clips above this
     clips_poll_seconds: int = 3
+    publish_poll_seconds: int = 10  # publisher: how often it looks for publications the user queued
 
     # YouTube Data API v3 (API key, public data; https://console.cloud.google.com)
     youtube_api_key: SecretStr | None = None
+    youtube_oauth_client_id: str | None = None  # publishing (M8): one Google OAuth client, each channel authorized
+    youtube_oauth_client_secret: SecretStr | None = None  # in the dashboard (tokens encrypted in the database)
+    tiktok_client_key: str | None = None  # publishing to TikTok drafts (M9): one app, each account authorized in the
+    tiktok_client_secret: SecretStr | None = None  # dashboard (tokens encrypted in the database)
+    # TikTok only accepts https redirects: a static page (site/tiktok/callback.html on GitHub Pages) passes the answer on
+    tiktok_redirect_uri: str = "https://rpedrosg1.github.io/clipper/tiktok/callback.html"
     youtube_poll_seconds: int = 300              # quota: ~1 unit per channel per poll
     youtube_daily_quota: int = 5000              # monitoring; with the chat budget stays under Google's 10,000/day
     youtube_chat_daily_quota: int = 4500         # chat reads cost 5 units each

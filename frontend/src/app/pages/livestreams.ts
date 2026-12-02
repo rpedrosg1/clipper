@@ -15,7 +15,7 @@ const REASON: Record<string, string> = {
   selector: 'app-livestreams',
   imports: [RouterLink],
   template: `
-    <h1>Diretos</h1>
+    <h1>Histórico de diretos</h1>
     <p class="sub">Histórico dos diretos detetados. Os que ainda decorrem aparecem primeiro com o tempo a correr.</p>
 
     @if (error()) {

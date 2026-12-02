@@ -5,6 +5,9 @@ import { ClipFormat } from './clip-formats';
 import {
   AuditEntry,
   Clip,
+  Publication,
+  PublicationRow,
+  PublicationRequest,
   ClipCue,
   DetectionEval,
   DetectionSettings,
@@ -30,6 +33,8 @@ import {
   TwitchChatStatus,
   WordColor,
   WordStyle,
+  YouTubeAccount,
+  YouTubeStatus,
 } from './models';
 
 export interface StreamerPatch {
@@ -136,6 +141,28 @@ export class Api {
   twitchChatPoll = () =>
     firstValueFrom(this.http.post<TwitchChatPoll>('/api/integrations/twitch-chat/poll', {}));
   twitchChatDisconnect = () => firstValueFrom(this.http.delete<void>('/api/integrations/twitch-chat'));
+  youtube = () => firstValueFrom(this.http.get<YouTubeStatus>('/api/integrations/youtube'));
+  youtubeConnect = () => firstValueFrom(this.http.post<{ url: string }>('/api/integrations/youtube/connect', {}));
+  youtubeLanguage = (channelId: string, language: 'pt' | 'en') =>
+    firstValueFrom(this.http.patch<YouTubeAccount>(`/api/integrations/youtube/${channelId}`, { language }));
+  youtubeDisconnect = (channelId: string) => firstValueFrom(this.http.delete<void>(`/api/integrations/youtube/${channelId}`));
+  allPublications = (opts: { status?: string; accountId?: string } = {}) => {
+    const q = new URLSearchParams();
+    if (opts.status) q.set('status', opts.status);
+    if (opts.accountId) q.set('account_id', opts.accountId);
+    return firstValueFrom(this.http.get<PublicationRow[]>(`/api/publications?${q}`));
+  };
+  tiktok = () => firstValueFrom(this.http.get<YouTubeStatus>('/api/integrations/tiktok'));
+  tiktokConnect = () => firstValueFrom(this.http.post<{ url: string }>('/api/integrations/tiktok/connect', {}));
+  tiktokLanguage = (openId: string, language: 'pt' | 'en') =>
+    firstValueFrom(this.http.patch<YouTubeAccount>(`/api/integrations/tiktok/${encodeURIComponent(openId)}`, { language }));
+  tiktokDisconnect = (openId: string) =>
+    firstValueFrom(this.http.delete<void>(`/api/integrations/tiktok/${encodeURIComponent(openId)}`));
+  publications = (clipId: string) => firstValueFrom(this.http.get<Publication[]>(`/api/clips/${clipId}/publications`));
+  publish = (clipId: string, body: PublicationRequest) =>
+    firstValueFrom(this.http.post<Publication>(`/api/clips/${clipId}/publications`, body));
+  retryPublication = (id: string) => firstValueFrom(this.http.post<Publication>(`/api/publications/${id}/retry`, {}));
+  removePublication = (id: string) => firstValueFrom(this.http.delete<void>(`/api/publications/${id}`));
 
   integrations = () => firstValueFrom(this.http.get<Integrations>('/api/system/integrations'));
   discordTest = () => firstValueFrom(this.http.post<{ ok: boolean; channels: Record<string, boolean> }>('/api/system/discord/test', {}));

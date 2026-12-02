@@ -5,6 +5,7 @@ import { Auth } from './auth';
 import { SystemAlert } from './models';
 import { Events } from './events';
 import { MomentsState } from './moments-state';
+import { WorkState } from './work-state';
 import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
 
 @Component({
@@ -23,18 +24,31 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
                 <span class="badge" [attr.aria-label]="moments.unrated() + ' por avaliar'">{{ moments.unrated() }}</span>
               }
             </a>
-            <a routerLink="/clips" routerLinkActive="active">Clips</a>
+            <a routerLink="/clips" routerLinkActive="active">
+              Clips
+              @if (work.pipeline()?.clips_to_review; as n) {
+                <span class="badge" [attr.aria-label]="n + ' por rever'">{{ n }}</span>
+              }
+            </a>
+            <a routerLink="/publicacoes" routerLinkActive="active">
+              Publicações
+              @if (work.pipeline()?.failed; as n) {
+                <span class="badge warn" [attr.aria-label]="n + ' envios falharam'">{{ n }}</span>
+              } @else if (work.pipeline()?.approved_to_send; as n) {
+                <span class="badge quiet" [attr.aria-label]="n + ' aprovados por enviar'">{{ n }}</span>
+              }
+            </a>
           </div>
           <div class="nav-group" role="group" aria-label="Fontes">
             <span class="nav-label" aria-hidden="true">Fontes</span>
             <a routerLink="/streamers" routerLinkActive="active">Streamers</a>
             <a routerLink="/temas" routerLinkActive="active">Temas e jogos</a>
-            <a routerLink="/diretos" routerLinkActive="active">Diretos</a>
+            <a routerLink="/diretos" routerLinkActive="active">Histórico de diretos</a>
           </div>
-          <div class="nav-group" role="group" aria-label="Sistema">
-            <span class="nav-label" aria-hidden="true">Sistema</span>
-            <a routerLink="/integracoes" routerLinkActive="active">Integrações</a>
-            <a routerLink="/definicoes" routerLinkActive="active">Definições</a>
+          <div class="nav-group" role="group" aria-label="Configuração">
+            <span class="nav-label" aria-hidden="true">Configuração</span>
+            <a routerLink="/integracoes" routerLinkActive="active">Canais e contas</a>
+            <a routerLink="/definicoes" routerLinkActive="active">Deteção</a>
             <a routerLink="/saude" routerLinkActive="active">Saúde do sistema</a>
           </div>
         </nav>
@@ -66,6 +80,7 @@ export class Shell implements OnInit, OnDestroy {
   protected auth = inject(Auth);
   protected events = inject(Events);
   protected moments = inject(MomentsState);
+  protected work = inject(WorkState);
   protected alerts = signal<SystemAlert[]>([]);
   private api = inject(Api);
   private router = inject(Router);
@@ -73,15 +88,20 @@ export class Shell implements OnInit, OnDestroy {
   constructor() {
     this.events.stream.pipe(takeUntilDestroyed()).subscribe((e) => {
       if (e.type === 'event.detected' || e.type === 'events.reconnected') void this.moments.refresh();
+      if (e.type === 'clip.updated' || e.type === 'events.reconnected') void this.work.refresh();
       if (e.type !== 'event.detected') void this.loadAlerts();
     });
-    const timer = setInterval(() => void this.loadAlerts(), 60_000);
+    const timer = setInterval(() => {
+      void this.loadAlerts();
+      void this.work.refresh();
+    }, 60_000);
     inject(DestroyRef).onDestroy(() => clearInterval(timer));
   }
 
   ngOnInit(): void {
     this.events.connect();
     void this.moments.refresh();
+    void this.work.refresh();
     void this.loadAlerts();
   }
 

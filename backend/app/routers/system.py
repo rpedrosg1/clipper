@@ -8,7 +8,9 @@ from sqlalchemy import func, select, text
 from sqlalchemy.orm import Session
 
 from app.deps import audit, get_session
-from app.models import ACTIVE_RECORDING, Clip, ClipStatus, Livestream, Recording, Streamer, SystemConfiguration, utcnow
+from app.models import (ACTIVE_RECORDING, Clip, ClipStatus, DetectedEvent, Livestream, PermissionStatus, Publication, PublicationStatus, Recording,
+                        Streamer, SystemConfiguration, utcnow, video_lost)
+from app.publishing.worker import HEARTBEAT_KEY as PUBLISHER_HEARTBEAT_KEY
 from app.detection.worker import SKIPPED_KEY
 from app.platforms.simulated import PLATFORM_KEY
 from app.security import CurrentUser
@@ -24,6 +26,17 @@ from app.services.sse import sse_stream
 router = APIRouter(prefix="/api", tags=["system"], dependencies=[CurrentUser])
 
 CLIPS_ALIVE_SECONDS = 60
+PUBLISHER_ALIVE_SECONDS = 60  # its heartbeat goes on during an upload
+
+
+def _publications(session: Session, status: PublicationStatus) -> int:
+    return session.scalar(select(func.count()).select_from(Publication).where(Publication.status == status.value))
+
+
+def _publisher_running(session: Session) -> bool:
+    hb = session.get(SystemConfiguration, PUBLISHER_HEARTBEAT_KEY)
+    age = _age(hb.value if hb else None)
+    return age is not None and age < PUBLISHER_ALIVE_SECONDS
 
 
 @router.get("/overview")
@@ -33,6 +46,7 @@ def overview(session: Session = Depends(get_session)):
         select(func.count()).select_from(Streamer).where(Streamer.monitoring_enabled.is_(True))
     ) or 0
     now = utcnow()
+    paused = load_pause(session)["paused"]
     rows = session.execute(
         select(Livestream, Streamer)
         .join(Streamer, Streamer.id == Livestream.streamer_id)
@@ -49,6 +63,8 @@ def overview(session: Session = Depends(get_session)):
             "stream_url": st.stream_url,
             "viewers": live.peak_viewers,
             "recording_status": live.recording.status if live.recording else None,
+            "not_recording": None if live.recording and live.recording.status in ACTIVE_RECORDING
+            else _why_not_recorded(st, paused),
         }
         for live, st in rows
     ]
@@ -60,8 +76,52 @@ def overview(session: Session = Depends(get_session)):
             select(func.count()).select_from(Recording).where(Recording.status.in_(ACTIVE_RECORDING))
         ) or 0,
         "live_now": live_now,
+        "pipeline": _pipeline(session, now),
+        "recent_publications": _recent_publications(session),
         "server_time": now.isoformat(),
     }
+
+
+def _why_not_recorded(st: Streamer, paused: bool) -> str | None:
+    """Why a live stream has no recording, in the words the dashboard shows."""
+    if st.permission_status != PermissionStatus.GRANTED.value:
+        return "sem permissão"
+    if not st.recording_enabled:
+        return "gravação desligada"
+    if paused:
+        return "gravações em pausa"
+    return None
+
+
+def _count(session: Session, q) -> int:
+    return session.scalar(select(func.count()).select_from(q.subquery())) or 0
+
+
+def _pipeline(session: Session, now) -> dict:
+    """Where the work is: moment -> clip -> approval -> YouTube. Each count links to its list in the dashboard."""
+    sent_or_going = select(Publication.clip_id).where(Publication.status != PublicationStatus.FAILED.value)
+    return {
+        "moments_to_rate": _count(session, select(DetectedEvent.id).where(DetectedEvent.rating.is_(None), ~video_lost())),
+        "clips_to_review": _count(session, select(Clip.id).where(Clip.status == ClipStatus.READY_FOR_REVIEW.value)),
+        "approved_to_send": _count(session, select(Clip.id).where(Clip.status == ClipStatus.APPROVED.value,
+                                                                  Clip.id.not_in(sent_or_going))),
+        "sending": _count(session, select(Publication.id).where(Publication.status.in_(
+            [PublicationStatus.QUEUED.value, PublicationStatus.UPLOADING.value]))),
+        "sent_7d": _count(session, select(Publication.id).where(
+            Publication.status == PublicationStatus.PUBLISHED.value,
+            Publication.published_at >= now - timedelta(days=7))),
+        "failed": _publications(session, PublicationStatus.FAILED),
+    }
+
+
+def _recent_publications(session: Session, limit: int = 6) -> list[dict]:
+    rows = session.execute(
+        select(Publication, Clip, Streamer).join(Clip, Publication.clip_id == Clip.id)
+        .join(Streamer, Clip.streamer_id == Streamer.id)
+        .order_by(Publication.created_at.desc()).limit(limit)).all()
+    return [{"id": str(p.id), "clip_id": str(c.id), "platform": p.platform, "title": p.title, "account_name": p.account_name,
+             "privacy": p.privacy, "status": p.status, "url": p.url, "username": st.display_name or st.username,
+             "at": (p.published_at or p.created_at).isoformat()} for p, c, st in rows]
 
 
 def _shown(settings, platform: str) -> bool:
@@ -191,8 +251,10 @@ async def health(request: Request, session: Session = Depends(get_session)):
     if settings.simulation_enabled:
         row = session.get(SystemConfiguration, PLATFORM_KEY)
         sim_mode = (row.value if row else {}).get("mode", "ok")
+    publisher = {"running": _publisher_running(session), "queued": _publications(session, PublicationStatus.QUEUED),
+                 "failed": _publications(session, PublicationStatus.FAILED)}
     return {"database": database, "redis": redis, "monitor": monitor, "recorder": recorder, "chat": chat,
-            "chat_youtube": chat_youtube, "clips": clips, "disk": disk, "api": request.app.state.api_errors.summary(),
+            "chat_youtube": chat_youtube, "clips": clips, "publisher": publisher, "disk": disk, "api": request.app.state.api_errors.summary(),
             "simulation_enabled": settings.simulation_enabled, "simulation_mode": sim_mode}
 
 
@@ -244,6 +306,14 @@ def alerts(request: Request, session: Session = Depends(get_session)):
     if pause["paused"]:
         add("recording_paused", "warning", "As gravações estão em pausa: não estão a ser criados momentos novos.",
             "/streamers")
+
+    live_now = session.scalar(select(func.count()).select_from(Streamer).where(Streamer.is_live.is_(True))) or 0
+    recordable_live = session.scalar(select(func.count()).select_from(Streamer).where(
+        Streamer.is_live.is_(True), Streamer.recording_enabled.is_(True),
+        Streamer.permission_status == PermissionStatus.GRANTED.value)) or 0
+    if live_now and not recordable_live and not pause["paused"]:
+        add("nothing_recording", "warning",
+            f"{live_now} em direto e nenhum com «Gravar» ligado: não estão a ser criados momentos novos.", "/streamers")
 
     wants_recording = session.scalar(
         select(func.count()).select_from(Streamer).where(Streamer.recording_enabled.is_(True))
@@ -302,6 +372,9 @@ def alerts(request: Request, session: Session = Depends(get_session)):
         age = _age(clips.value if clips else None)
         if age is None or age > CLIPS_ALIVE_SECONDS:
             add("clips_stopped", "error", "O gerador de clips não está a correr: há clips à espera.", "/saude")
+
+    if _publications(session, PublicationStatus.QUEUED) and not _publisher_running(session):
+        add("publisher_stopped", "error", "O serviço de publicação não está a correr: há envios à espera.", "/clips")
 
     media = Path(settings.media_dir)
     media.mkdir(parents=True, exist_ok=True)
