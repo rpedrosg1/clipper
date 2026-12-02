@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Connecting TikTok</title><link rel="stylesheet" href="../style.css"></head>
+<body><main>
+<h1>Connecting TikTok…</h1>
+<p class="muted" id="msg">Returning to ClipRush on this computer.</p>
+<script>
+  // TikTok needs an https redirect address; ClipRush runs on the owner's computer. This page only passes the
+  // answer (code and state, or the error) to it, in the same browser. Nothing is stored or sent anywhere else.
+  (function () {
+    var target = "http://localhost:8080/api/integrations/tiktok/callback";
+    var keep = ["code", "state", "scopes", "error", "error_description"];
+    var given = new URLSearchParams(location.search), out = new URLSearchParams();
+    keep.forEach(function (k) { if (given.has(k)) out.set(k, given.get(k)); });
+    if (!out.has("state")) { document.getElementById("msg").textContent = "Nothing to pass on."; return; }
+    location.replace(target + "?" + out.toString());
+  })();
+</script>
+</main></body></html>
