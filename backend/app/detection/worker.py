@@ -18,7 +18,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Callable
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.chat.counter import chat_extra
 from app.chat.store import ChatStore
@@ -26,6 +26,8 @@ from app.detection.audio import segment_loudness
 from app.detection.scoring import DetectorConfig, Moment, MomentDetector, window_for
 from app.models import (
     ACTIVE_RECORDING,
+    AuditLog,
+    Clip,
     DetectedEvent,
     EventStatus,
     Livestream,
@@ -37,6 +39,7 @@ from app.recording.buffer import extract_window, footage_seconds, list_segments
 from app.settings_store import load_detection
 
 log = logging.getLogger("clipper.detector")
+PRUNED = "Vídeo apagado pela política de retenção"
 
 SKIPPED_KEY = "detection:skipped"  # moments thrown away for lack of video, shown as a warning
 SKIPPED_KEEP = 50
@@ -182,25 +185,46 @@ class DetectionWorker:
     async def prune_footage(self, now: datetime) -> None:
         """Retention for moment videos: drop those older than the limit, then the oldest while over the cap.
 
-        The DetectedEvent stays (with the reason); only the video file goes.
+        Moments rated 👍 are waiting to become clips: the age limit does not apply to them, and when space runs out
+        they go last. The DetectedEvent stays (with the reason); only the video file goes.
         """
         with self._sf() as s:
             rows = s.scalars(
                 select(DetectedEvent).where(DetectedEvent.footage_path.is_not(None)).order_by(DetectedEvent.event_at)
             ).all()
+            rows = sorted(rows, key=lambda e: e.rating == "good")  # stable: oldest first within each group
             sizes = {e.id: (Path(e.footage_path).stat().st_size if Path(e.footage_path).is_file() else 0) for e in rows}
             total = sum(sizes.values())
             for e in rows:
-                too_old = e.event_at < now - self._footage_keep
+                too_old = e.rating != "good" and e.event_at < now - self._footage_keep
                 if not too_old and total <= self._footage_max:
                     continue
                 Path(e.footage_path).unlink(missing_ok=True)
                 total -= sizes[e.id]
                 reason = "mais antigo que o limite" if too_old else "limite de espaço atingido"
                 e.footage_path = None
-                e.error = f"Vídeo apagado pela política de retenção ({reason})"
+                e.error = f"{PRUNED} ({reason})"
                 log.info("moment footage pruned", extra={"event": str(e.id), "reason": reason})
             s.commit()
+        self._drop_unrated_without_video()
+
+    def _drop_unrated_without_video(self) -> None:
+        """Unrated moments whose video the retention removed: nothing left to see, rate or learn from.
+
+        Rated ones stay (they feed the calibration), and so does any moment with a clip.
+        """
+        with self._sf() as s:
+            ids = s.scalars(select(DetectedEvent.id).where(
+                DetectedEvent.rating.is_(None), DetectedEvent.footage_path.is_(None),
+                DetectedEvent.error.like(PRUNED + "%"),
+                DetectedEvent.id.not_in(select(Clip.event_id)))).all()
+            if not ids:
+                return
+            s.execute(delete(DetectedEvent).where(DetectedEvent.id.in_(ids)))
+            s.add(AuditLog(actor="detector", action="moment.delete", entity_type="moment",
+                           details={"reason": "sem vídeo e sem avaliação", "count": len(ids)}))
+            s.commit()
+        log.info("unrated moments without video removed", extra={"count": len(ids)})
 
     async def _process(self, track: _Track, active: bool) -> list[Moment]:
         segs = list_segments(track.directory)

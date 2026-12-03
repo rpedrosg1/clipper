@@ -82,6 +82,16 @@ revistas página a página.
 **Feito (2026-12-02):** U1–U8. Backend 520 testes; `ui_check` 58/65 (as 7 que falham precisam do vídeo original
 dos momentos, apagado pela retenção). Por validar pelo utilizador.
 
+Correções a seguir (2026-12-02, "os momentos desapareceram? não vejo os vídeos dos bons"): a retenção apagava ao fim
+de 7 dias também o vídeo dos momentos 👍 (6 bons sem clip perderam-no; não há forma de o recuperar). Agora os 👍 não
+têm limite de idade e, se faltar espaço, são os últimos a sair. A página Momentos abre em «Todas» quando não há nada
+por avaliar e explica que os restantes ficaram sem vídeo.
+Limpeza (decidida com o utilizador, 2026-12-02): o detetor apaga os momentos **por avaliar** cujo vídeo a retenção
+apagou (nada para ver, avaliar ou aprender). Os avaliados ficam (servem a calibração em Deteção), tal como os que têm
+clip. Fica uma entrada na atividade com a contagem.
+"Gerar clips dos bons (N)" conta só os 👍 com vídeo e sem clip (`good_to_clip`; um clip falhado pode repetir-se) e
+desaparece quando são 0; ao carregar, a lista mostra só esses.
+
 ## Contas e variáveis de ambiente
 
 O utilizador cria as quatro contas. Bastam **uma app Google e uma app TikTok**: cada conta é autorizada depois,

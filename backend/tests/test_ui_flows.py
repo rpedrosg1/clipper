@@ -52,3 +52,40 @@ def test_moments_without_video_no_longer_count_as_to_rate(client, session_factor
     assert summary["unrated"] == 1 and summary["unrated_no_video"] == 1
     assert [m["id"] for m in client.get("/api/moments?rating=unrated").json()] == [str(keep)]
     assert client.get("/api/overview").json()["pipeline"]["moments_to_rate"] == 1
+
+
+def test_only_good_moments_with_video_and_no_clip_are_offered_for_clips(client, session_factory, settings):
+    from app.models import Clip, DetectedEvent
+    from tests.test_clips import make_moment
+
+    make_moment(session_factory, settings.media_dir, rating="good")  # can become a clip
+    make_moment(session_factory, settings.media_dir, rating="good", footage=False)  # video gone
+    with_clip = make_moment(session_factory, settings.media_dir, rating="good")
+    with session_factory() as s:
+        e = s.get(DetectedEvent, with_clip)
+        s.add(Clip(event_id=e.id, streamer_id=e.streamer_id, platform="twitch", start_at=e.window_start,
+                   end_at=e.window_end, engagement=0.6))
+        s.commit()
+    summary = client.get("/api/moments/summary").json()
+    assert summary["good"] == 3 and summary["good_to_clip"] == 1
+
+
+def test_a_streamer_with_clips_on_youtube_or_tiktok_cannot_be_removed(client, session_factory, settings):
+    from app.models import Clip, DetectedEvent, Publication
+    from tests.test_clips import make_moment
+
+    moment = make_moment(session_factory, settings.media_dir, rating="good")
+    with session_factory() as s:
+        e = s.get(DetectedEvent, moment)
+        clip = Clip(event_id=e.id, streamer_id=e.streamer_id, platform="twitch", start_at=e.window_start,
+                    end_at=e.window_end, engagement=0.6, status="PUBLISHED")
+        s.add(clip)
+        s.flush()
+        s.add(Publication(clip_id=clip.id, platform="youtube", account_id="UC1", title="t", privacy="private",
+                          status="PUBLISHED"))
+        s.commit()
+        sid = e.streamer_id
+    r = client.delete(f"/api/streamers/{sid}")
+    assert r.status_code == 409 and "publicad" in r.json()["detail"]
+    with session_factory() as s:
+        assert s.query(Publication).count() == 1

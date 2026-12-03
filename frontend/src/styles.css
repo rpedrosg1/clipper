@@ -611,3 +611,4 @@ span.dest.failed { border-color: var(--warn); color: var(--warn); }
   border: 1px dashed var(--line); border-radius: var(--radius); color: var(--muted); }
 a.pill.muted-pill { text-decoration: none; border-style: dashed; }
 a.pill.muted-pill:hover { color: var(--ink); border-color: var(--muted); }
+tr.filter-note > td { color: var(--muted); background: color-mix(in srgb, var(--accent) 5%, transparent); font-size: 0.9rem; }

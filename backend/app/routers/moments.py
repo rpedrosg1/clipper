@@ -149,6 +149,10 @@ def moments_summary(session: Session = Depends(get_session)):
     return {
         "total": total, "good": counts.get("good", 0), "bad": counts.get("bad", 0),
         "unrated": counts.get(None, 0) - no_video, "unrated_no_video": no_video,
+        # 👍 that can still become a clip: the video is there and there is no clip yet (a failed one can be retried)
+        "good_to_clip": session.scalar(select(func.count()).select_from(DetectedEvent).where(
+            DetectedEvent.rating == "good", DetectedEvent.footage_path.is_not(None),
+            DetectedEvent.id.not_in(select(Clip.event_id).where(Clip.status != "FAILED")))) or 0,
         "avg_engagement_good": avg("good"), "avg_engagement_bad": avg("bad"),
     }
 

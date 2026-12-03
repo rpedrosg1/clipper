@@ -273,7 +273,7 @@ def test_chat_offset_shifts_which_chat_second_belongs_to_the_video(env):
     assert len(evs) == 1 and evs[0].event_type == "combined"
 
 
-def _stored_event(env, minutes_ago, size, now):
+def _stored_event(env, minutes_ago, size, now, rating=None):
     import uuid as _uuid
 
     path = env.root / "events" / f"{_uuid.uuid4()}.mp4"
@@ -283,7 +283,7 @@ def _stored_event(env, minutes_ago, size, now):
     with env.sf() as s:
         e = DetectedEvent(streamer_id=env.ids.streamer, platform="twitch", event_at=at, window_start=at,
                           window_end=at, event_type="audio_spike", signals={}, confidence=0.5, engagement=0.5,
-                          status="DETECTED", footage_path=str(path))
+                          status="DETECTED", footage_path=str(path), rating=rating)
         s.add(e)
         s.commit()
         return e.id, path
@@ -292,7 +292,7 @@ def _stored_event(env, minutes_ago, size, now):
 def test_footage_retention_by_age_then_by_total_size(env):
     now = T0 + timedelta(days=10)
     old_id, old = _stored_event(env, minutes_ago=8 * 24 * 60, size=100, now=now)  # older than 7 days
-    a_id, a = _stored_event(env, minutes_ago=300, size=400, now=now)
+    a_id, a = _stored_event(env, minutes_ago=300, size=400, now=now, rating="bad")  # rated: kept without video
     b_id, b = _stored_event(env, minutes_ago=200, size=400, now=now)
     c_id, c = _stored_event(env, minutes_ago=100, size=400, now=now)
     w = env.make(footage_keep_days=7, footage_max_bytes=900)
@@ -303,6 +303,40 @@ def test_footage_retention_by_age_then_by_total_size(env):
         gone = s.get(DetectedEvent, a_id)
         assert gone.footage_path is None and "retenção" in gone.error
         assert s.get(DetectedEvent, c_id).footage_path == str(c)
+
+
+def test_good_moments_keep_their_video_past_the_age_limit_and_go_last_when_space_runs_out(env):
+    """A 👍 moment is waiting to become a clip: its video must not vanish after a week."""
+    now = T0 + timedelta(days=30)
+    good_id, good = _stored_event(env, minutes_ago=20 * 24 * 60, size=400, now=now, rating="good")
+    _, bad_old = _stored_event(env, minutes_ago=8 * 24 * 60, size=100, now=now, rating="bad")
+    _, unrated = _stored_event(env, minutes_ago=300, size=400, now=now)
+    _, recent_good = _stored_event(env, minutes_ago=100, size=400, now=now, rating="good")
+    w = env.make(footage_keep_days=7, footage_max_bytes=900)
+    run(w.prune_footage(now))
+    assert good.exists() and recent_good.exists()  # older than 7 days, but rated good
+    assert not bad_old.exists() and not unrated.exists()  # the others go first to make room
+    w = env.make(footage_keep_days=7, footage_max_bytes=500)
+    run(w.prune_footage(now))
+    assert not good.exists() and recent_good.exists()  # still over the cap: then the oldest good one
+
+
+def test_unrated_moments_whose_video_was_pruned_are_removed_but_rated_ones_stay(env):
+    """No video and no rating: nothing left to see, rate or learn from. Rated ones feed the calibration."""
+    from app.models import AuditLog
+
+    now = T0 + timedelta(days=30)
+    unrated_id, _ = _stored_event(env, minutes_ago=8 * 24 * 60, size=10, now=now)
+    bad_id, _ = _stored_event(env, minutes_ago=8 * 24 * 60, size=10, now=now, rating="bad")
+    fresh_id, _ = _stored_event(env, minutes_ago=60, size=10, now=now)  # still has its video
+    w = env.make(footage_keep_days=7)
+    run(w.prune_footage(now))
+    with env.sf() as s:
+        assert s.get(DetectedEvent, unrated_id) is None
+        assert s.get(DetectedEvent, bad_id).footage_path is None  # kept, without video
+        assert s.get(DetectedEvent, fresh_id) is not None
+        [entry] = s.query(AuditLog).filter_by(action="moment.delete").all()
+        assert entry.details["count"] == 1
 
 
 def test_detector_waits_for_chat_that_arrives_in_batches(env):

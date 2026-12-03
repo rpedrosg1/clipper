@@ -13,9 +13,11 @@ from app.routers.clips import FacecamIn
 from app.deps import audit, get_session
 from app.models import (
     AuditLog,
+    Clip,
     DetectedEvent,
     Livestream,
     PermissionStatus,
+    Publication,
     Recording,
     Streamer,
     SystemConfiguration,
@@ -174,6 +176,11 @@ def delete_streamer(
     streamer_id: uuid.UUID, request: Request, session: Session = Depends(get_session), user: str = CurrentUser
 ):
     st = get_or_404(session, streamer_id)
+    sent = session.scalar(select(func.count()).select_from(Publication).join(Clip, Publication.clip_id == Clip.id).where(
+        Clip.streamer_id == st.id, Publication.status != "FAILED"))
+    if sent:
+        raise HTTPException(409, "Este streamer tem clips publicados: removê-lo apagava-os do Clipper e perdia-se o "
+                                 "registo. Desliga a monitorização em vez de o remover.")
     audit(session, user, "streamer.deleted", "streamer", st.id,
           {"platform": st.platform, "username": st.username})
     remove_streamer_clips(session, request.app.state.settings.media_dir, st.id)

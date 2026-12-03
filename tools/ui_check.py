@@ -202,7 +202,9 @@ async def main():
                 await asyncio.sleep(1.2)
 
             await p.goto(BASE + "/momentos", wait=3)
-            check("Momentos abre em 'Por avaliar'", await p.js(f"{rating_select}.value") == "unrated")
+            to_rate = await p.js("fetch('/api/moments/summary').then(r => r.json()).then(s => s.unrated)")
+            check(f"Momentos abre em 'Por avaliar' (ou em 'Todas' quando não há nada por avaliar: {to_rate})",
+                  await p.js(f"{rating_select}.value") == ("unrated" if to_rate else ""))
             check("Momentos: filtro de tema/jogo", await p.js("[...document.querySelectorAll('main .field span')].some(s => s.innerText.includes('Tema'))"))
             await show_all_moments()
             rows = await p.js("document.querySelectorAll('main tbody tr').length")

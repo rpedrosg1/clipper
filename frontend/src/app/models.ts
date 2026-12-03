@@ -328,6 +328,8 @@ export interface MomentCategory {
 export interface MomentsSummary {
   total: number;
   good: number;
+  /** 👍 with video and no clip yet: the ones "Gerar clips" can still use. */
+  good_to_clip?: number;
   bad: number;
   unrated: number;
   /** Never rated and the video is gone: they can no longer be rated. */

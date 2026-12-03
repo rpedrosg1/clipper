@@ -254,7 +254,9 @@ export class Overview implements OnInit {
       case 'recording.failed': return `A gravação falhou${d['error'] ? ': ' + d['error'] : ''}`;
       case 'moment.rated':
         return d['rating'] === 'good' ? 'Momento avaliado como bom' : d['rating'] === 'bad' ? 'Momento avaliado como mau' : 'Avaliação de momento removida';
-      case 'moment.delete': return `Momento apagado${d['reason'] ? ' (' + d['reason'] + ')' : ''}`;
+      case 'moment.delete':
+        return d['count'] ? `${d['count']} ${d['count'] === 1 ? 'momento apagado' : 'momentos apagados'} (${d['reason']})`
+          : `Momento apagado${d['reason'] ? ' (' + d['reason'] + ')' : ''}`;
       case 'clip.requested': return `Clip ${d['again'] ? 'gerado de novo' : 'pedido'}${d['streamer'] ? ' (' + d['streamer'] + ')' : ''}`;
       case 'clip.reviewed':
         return d['status'] === 'APPROVED' ? 'Clip aprovado' : d['status'] === 'REJECTED' ? 'Clip rejeitado' : 'Clip de volta a rever';

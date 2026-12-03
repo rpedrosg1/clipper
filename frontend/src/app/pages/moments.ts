@@ -62,8 +62,8 @@ function savedSort(): MomentSort {
           } @else {
             <span class="queue-done">Está tudo avaliado.</span>
           }
-          @if (s.good > 0 && rating() !== 'good') {
-            <button class="btn" type="button" (click)="setRating('good')">🎬 Gerar clips dos bons ({{ s.good }})</button>
+          @if (s.good_to_clip && !toClip()) {
+            <button class="btn" type="button" (click)="showToClip()">🎬 Gerar clips dos bons ({{ s.good_to_clip }})</button>
           }
         </div>
         <ul class="facts queue-facts">
@@ -149,7 +149,15 @@ function savedSort(): MomentSort {
           </tr>
         </thead>
         <tbody>
-          @for (m of rows(); track m.id) {
+          @if (toClip()) {
+            <tr class="filter-note">
+              <td colspan="7">
+                A mostrar só os bons que ainda dá para transformar em clip (com vídeo e sem clip).
+                <button class="link-btn" type="button" (click)="setRating('good')">Ver todos os bons</button>
+              </td>
+            </tr>
+          }
+          @for (m of listed(); track m.id) {
             <tr [class.fresh]="isNew(m)">
               <td>
                 <span class="name">{{ m.username }}</span>
@@ -231,7 +239,10 @@ function savedSort(): MomentSort {
                   A carregar…
                 } @else if (rating() === 'unrated' && summary()?.total) {
                   Não há momentos por avaliar{{ category() || streamerId() ? ' com estes filtros' : '' }}.
-                  <button class="link-btn" type="button" (click)="setRating('')">Ver todos</button>
+                  @if (summary()?.unrated_no_video) {
+                    {{ summary()!.unrated_no_video }} ficaram sem avaliação e o vídeo já foi apagado: aparecem em «Todas».
+                  }
+                  <button class="link-btn" type="button" (click)="setRating('')">Ver todos os {{ summary()!.total }}</button>
                 } @else if (summary()?.total) {
                   Nenhum momento com estes filtros.
                 } @else {
@@ -396,6 +407,11 @@ export class Moments implements OnInit {
   private router = inject(Router);
 
   protected rows = signal<Moment[]>([]);
+  /** "Gerar clips dos bons": only the 👍 that still have video and no clip. */
+  protected toClip = signal(false);
+  protected listed = computed(() => this.toClip()
+    ? this.rows().filter((m) => m.has_footage && (!m.clip_id || m.clip_status === 'FAILED'))
+    : this.rows());
   protected streamers = signal<Streamer[]>([]);
   protected streamerId = signal('');
   protected livestreamId = signal('');
@@ -445,10 +461,21 @@ export class Moments implements OnInit {
     } catch (e) {
       this.error.set(errorMessage(e));
     }
+    if (this.rating() === 'unrated') { // nothing left to rate: open on all moments instead of an empty list
+      const summary = await this.api.momentsSummary().catch(() => null);
+      if (summary && summary.total && !summary.unrated) this.rating.set('');
+    }
     await this.load();
   }
 
+  showToClip(): void {
+    this.rating.set('good');
+    this.toClip.set(true);
+    void this.load();
+  }
+
   setRating(value: string): void {
+    this.toClip.set(false);
     this.rating.set(value);
     void this.load();
   }
