@@ -101,6 +101,7 @@ export interface Pipeline {
   clips_to_review: number;
   approved_to_send: number;
   sending: number;
+  scheduled: number;
   sent_7d: number;
   failed: number;
 }
@@ -372,6 +373,8 @@ export interface Publication {
   status: PublicationStatus;
   attempts: number;
   next_attempt_at: string | null;
+  /** Agenda: not sent before this time. */
+  scheduled_at: string | null;
   url: string | null;
   error: string | null;
   created_at: string;
@@ -382,6 +385,7 @@ export interface Publication {
 export interface PublicationBrief {
   id: string;
   platform: PublishPlatform;
+  account_id: string;
   account_name: string | null;
   title: string;
   privacy: PublicationPrivacy;
@@ -403,6 +407,20 @@ export interface PublicationRequest {
   description: string;
   tags: string[];
   privacy?: PublicationPrivacy;
+  scheduled_at?: string | null;
+}
+
+/** Several approved clips to one account, spaced out within the allowed hours. */
+export interface ScheduleRequest {
+  clip_ids: string[];
+  platform: PublishPlatform;
+  account_id: string;
+  privacy?: PublicationPrivacy;
+  start_at: string;
+  interval_minutes: number;
+  window_start?: string | null;
+  window_end?: string | null;
+  timezone: string;
 }
 
 export interface YouTubeStatus {

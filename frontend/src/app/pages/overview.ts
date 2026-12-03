@@ -55,8 +55,9 @@ const FIELD_LABEL: Record<string, string> = {
           </a>
         </li>
       </ol>
-      @if (p.sending || p.failed) {
+      @if (p.sending || p.failed || p.scheduled) {
         <p class="pipeline-note">
+          @if (p.scheduled) { <a routerLink="/agenda">{{ p.scheduled === 1 ? '1 envio agendado' : p.scheduled + ' envios agendados' }}</a> }
           @if (p.sending) { <span>{{ p.sending }} a enviar agora.</span> }
           @if (p.failed) {
             <a routerLink="/publicacoes" [queryParams]="{ estado: 'FAILED' }" class="warn-link">
@@ -265,6 +266,8 @@ export class Overview implements OnInit {
         return `Clip posto na fila para ${d['account'] ?? 'o YouTube'} (${PRIVACY_LABEL[d['privacy'] as PublicationPrivacy]?.toLowerCase() ?? d['privacy']})`;
       case 'publication.published': return `Clip enviado para ${d['account'] ?? 'o YouTube'}`;
       case 'publication.delivered': return `Rascunho entregue na caixa de entrada do TikTok (${d['account'] ?? ''})`;
+      case 'publication.scheduled': return `${d['count']} ${d['count'] === 1 ? 'clip agendado' : 'clips agendados'} para ${d['account']}`;
+      case 'publication.rescheduled': return d['scheduled_at'] ? `Envio para ${d['account']} mudado de hora` : `Envio para ${d['account']} antecipado para já`;
       case 'publication.retried': return `Envio para ${d['account'] ?? 'o YouTube'} tentado de novo`;
       case 'publication.cancelled': return `Envio para ${d['account'] ?? 'o YouTube'} cancelado`;
       case 'integration.twitch_chat.connect_started': return 'Ligação do chat da Twitch iniciada';

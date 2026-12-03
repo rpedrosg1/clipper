@@ -4,7 +4,7 @@ from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import StreamingResponse
-from sqlalchemy import func, select, text
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.orm import Session
 
 from app.deps import audit, get_session
@@ -105,8 +105,11 @@ def _pipeline(session: Session, now) -> dict:
         "clips_to_review": _count(session, select(Clip.id).where(Clip.status == ClipStatus.READY_FOR_REVIEW.value)),
         "approved_to_send": _count(session, select(Clip.id).where(Clip.status == ClipStatus.APPROVED.value,
                                                                   Clip.id.not_in(sent_or_going))),
-        "sending": _count(session, select(Publication.id).where(Publication.status.in_(
-            [PublicationStatus.QUEUED.value, PublicationStatus.UPLOADING.value]))),
+        "sending": _count(session, select(Publication.id).where(
+            Publication.status.in_([PublicationStatus.QUEUED.value, PublicationStatus.UPLOADING.value]),
+            or_(Publication.scheduled_at.is_(None), Publication.scheduled_at <= now))),
+        "scheduled": _count(session, select(Publication.id).where(
+            Publication.status == PublicationStatus.QUEUED.value, Publication.scheduled_at > now)),
         "sent_7d": _count(session, select(Publication.id).where(
             Publication.status == PublicationStatus.PUBLISHED.value,
             Publication.published_at >= now - timedelta(days=7))),

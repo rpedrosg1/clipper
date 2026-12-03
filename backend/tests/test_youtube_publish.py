@@ -354,7 +354,7 @@ def test_overview_shows_the_pipeline_and_the_last_publications(yt, session_facto
            published_at=datetime.now(timezone.utc))
     queued(session_factory, approved_clip(session_factory, media), status="FAILED")
     o = yt.get("/api/overview").json()
-    assert o["pipeline"] == {"moments_to_rate": 1, "clips_to_review": 0, "approved_to_send": 2, "sending": 0,
+    assert o["pipeline"] == {"moments_to_rate": 1, "clips_to_review": 0, "approved_to_send": 2, "sending": 0, "scheduled": 0,
                              "sent_7d": 1, "failed": 1}
     [last] = o["recent_publications"][:1]
     assert last["account_name"] == "ClipRush Portugal" and last["username"] == "ana"

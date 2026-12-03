@@ -28,9 +28,23 @@ Ler antes de começar qualquer item e atualizar no fim de cada um.
 | M9 | Publicação no TikTok, com contas PT e Global | **Manual por agora** (decisão do utilizador, 2026-12-02): a sandbox não mostra os rascunhos e a revisão exclui apps pessoais; ligação feita e guardada |
 | M10 | Transcrição na pontuação e cortes em frases completas | **Cortes feitos (2026-11-20), à espera de validação**; pontuação por fazer |
 | M11 | Interruptor geral para pausar e retomar as gravações | Feito e validado |
+| M12 | Agenda: envios a uma hora marcada, vários espaçados dentro de horas permitidas | Feito (2026-12-03), por validar pelo utilizador |
 
 Para mais tarde, só se os dados o justificarem: deteção de gritos e gargalhadas, pontuação aprendida
 (a partir de cerca de 30 clips bons avaliados).
+
+### Funcionalidades sugeridas (2026-12-03, por fazer, por ordem de prioridade)
+
+A 1 (Agenda) já é o M12. As restantes ficam para quando o utilizador as pedir:
+1. ~~Agenda de publicações~~: feito (M12).
+2. **Registo de autorizações dos streamers**: quem autorizou, quando, prova (link, captura, programa de clipping) e
+   validade. Desbloqueia publicar em público e o `publishAt` do YouTube (hora pública marcada).
+3. **Estatísticas de desempenho**: visualizações, gostos e comentários de cada Short (YouTube `videos.list` com
+   `statistics`, 1 unidade), por streamer, jogo e canal, para saber que momentos resultam e afinar a deteção.
+4. **Versões PT/EN do mesmo clip**: título, descrição e legendas por idioma, para o canal PT e o Global.
+5. **Ações em lote**: aprovar, gerar e descartar vários clips e momentos de uma vez.
+6. **Servidor 24/7** (Fase 7): deploy, HTTPS, backups e credenciais cifradas, para gravar sem o portátil ligado.
+- Pequeno extra: lembrete no Discord à hora marcada para os envios manuais do TikTok.
 
 ## Decisões tomadas
 
@@ -91,6 +105,24 @@ apagou (nada para ver, avaliar ou aprender). Os avaliados ficam (servem a calibr
 clip. Fica uma entrada na atividade com a contagem.
 "Gerar clips dos bons (N)" conta só os 👍 com vídeo e sem clip (`good_to_clip`; um clip falhado pode repetir-se) e
 desaparece quando são 0; ao carregar, a lista mostra só esses.
+
+## M12. Agenda (2026-12-03)
+
+Pedido do utilizador: não publicar tudo de uma vez; horas ou dias específicos, ou espaçados (ex.: 30 min).
+- `publications.scheduled_at` (migração 0018): o `publisher` só envia a partir dessa hora (os já em hora vão primeiro).
+- Um clip: no editor, "Quando: Agora / Agendar…" com dia e hora.
+- Vários: página **Agenda** (`/agenda`), "Agendar vários": clips aprovados ainda não enviados para o destino escolhido,
+  destino, visibilidade, início, "um a cada" (15 min a 1 dia) e "só entre HH:MM e HH:MM" (o que calha fora passa para
+  o início da janela seguinte). Pré-visualização das horas antes de confirmar; tudo ou nada (`POST /api/publications/schedule`,
+  `app/publishing/schedule.py`, hora local do fuso do browser, certa na mudança de hora). Título, descrição e etiquetas
+  como as sugestões do editor (crédito ao streamer na língua do canal); clip sem título é recusado.
+- "Marcados" por dia com mudar hora, enviar já e cancelar (`PATCH /api/publications/{id}`); "Enviados nos últimos 7 dias".
+- Menu "Agenda" com a contagem; Visão geral e Publicações mostram "Agendado".
+- Enquanto tudo for privado ou não listado, a hora decide quando o vídeo sobe; publicar em público a uma hora
+  (`publishAt` do YouTube) fica para depois do registo de autorizações dos streamers.
+Verificado: testes (cálculo, janela, mudança de hora, worker não envia antes, lote tudo-ou-nada); teste real com dois
+clips agendados para daqui a 30 dias para o ClipRush Global (22:40 e, fora da janela, 12:00 do dia seguinte), nada
+enviado, e cancelados. Por fazer, se fizer falta: lembrete no Discord para o TikTok manual.
 
 ## Contas e variáveis de ambiente
 

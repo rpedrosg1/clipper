@@ -28,6 +28,48 @@ export const PUBLICATION_STATUS_LABEL: Record<PublicationStatus, string> = {
 
 export const PRIVACY_LABEL: Record<PublicationPrivacy, string> = { private: 'Privado', unlisted: 'Não listado', draft: 'Rascunho' };
 
+/** "Agendado" while a queued publication waits for its time; otherwise the plain status. */
+export function publicationLabel(p: { status: PublicationStatus; scheduled_at?: string | null }, now = Date.now()): string {
+  if (p.status === 'QUEUED' && p.scheduled_at && new Date(p.scheduled_at).getTime() > now) return 'Agendado';
+  return PUBLICATION_STATUS_LABEL[p.status];
+}
+
+/** A datetime-local input value ("2026-12-05T20:30") for a moment, in the browser's time zone. */
+export function toLocalInput(d: Date): string {
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+/** Spaced times inside the allowed hours: the same rule the server applies (app/publishing/schedule.py). */
+export function spacedTimes(start: Date, count: number, intervalMinutes: number, window: [string, string] | null): Date[] {
+  const minutes = (d: Date) => d.getHours() * 60 + d.getMinutes();
+  const at = (d: Date, hhmm: string, dayShift = 0) => {
+    const [h, m] = hhmm.split(':').map(Number);
+    const out = new Date(d);
+    out.setDate(out.getDate() + dayShift);
+    out.setHours(h, m, 0, 0);
+    return out;
+  };
+  const fit = (d: Date) => {
+    if (!window) return d;
+    const [ws, we] = window;
+    const [sh, sm] = ws.split(':').map(Number);
+    const [eh, em] = we.split(':').map(Number);
+    if (minutes(d) < sh * 60 + sm) return at(d, ws);
+    if (minutes(d) >= eh * 60 + em) return at(d, ws, 1);
+    return d;
+  };
+  const out: Date[] = [];
+  let t = fit(new Date(start));
+  for (let i = 0; i < count; i++) {
+    out.push(t);
+    const next = new Date(t);
+    next.setMinutes(next.getMinutes() + intervalMinutes);
+    t = fit(next);
+  }
+  return out;
+}
+
 /** Short channel name for chips: "ClipRush Portugal" -> "ClipRush PT". */
 export function shortChannel(name: string | null, platform: string = 'youtube'): string {
   const short = (name ?? 'Conta').replace(/\bPortugal\b/, 'PT');

@@ -14,6 +14,7 @@ export const routes: Routes = [
       { path: 'temas', title: 'Temas e jogos · Clipper', loadComponent: () => import('./pages/topics').then((m) => m.TopicsPage) },
       { path: 'momentos', title: 'Momentos · Clipper', loadComponent: () => import('./pages/moments').then((m) => m.Moments) },
       { path: 'clips', title: 'Clips · Clipper', loadComponent: () => import('./pages/clips').then((m) => m.ClipsPage) },
+      { path: 'agenda', title: 'Agenda · Clipper', loadComponent: () => import('./pages/agenda').then((m) => m.AgendaPage) },
       { path: 'publicacoes', title: 'Publicações · Clipper', loadComponent: () => import('./pages/publications').then((m) => m.PublicationsPage) },
       { path: 'definicoes', title: 'Deteção · Clipper', loadComponent: () => import('./pages/settings').then((m) => m.SettingsPage) },
       { path: 'integracoes', title: 'Canais e contas · Clipper', loadComponent: () => import('./pages/integrations').then((m) => m.IntegrationsPage) },

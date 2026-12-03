@@ -5,7 +5,7 @@ import { Api } from '../api';
 import { Events } from '../events';
 import { PublicationPrivacy, PublicationRow, PublicationStatus, YouTubeAccount } from '../models';
 import { WorkState } from '../work-state';
-import { PRIVACY_LABEL, PUBLICATION_STATUS_LABEL, errorMessage, formatDateTime, formatRelative } from '../util';
+import { PRIVACY_LABEL, PUBLICATION_STATUS_LABEL, errorMessage, formatDateTime, formatRelative, publicationLabel } from '../util';
 
 const REFRESH_MS = 5000;
 
@@ -78,7 +78,10 @@ const REFRESH_MS = 5000;
               <td>{{ privacyLabel(p.privacy) }}</td>
               <td>
                 <span class="pill" [class.on]="p.status === 'PUBLISHED'" [class.warn]="p.status === 'FAILED'"
-                      [class.busy]="p.status === 'QUEUED' || p.status === 'UPLOADING'">{{ statusLabel(p.status) }}</span>
+                      [class.busy]="p.status === 'QUEUED' || p.status === 'UPLOADING'">{{ label(p) }}</span>
+                @if (p.status === 'QUEUED' && p.scheduled_at) {
+                  <div class="muted">para {{ date(p.scheduled_at) }}</div>
+                }
                 @if (p.error) {
                   <div class="muted m-error" [attr.title]="p.error">{{ p.error }}</div>
                 }
@@ -182,6 +185,7 @@ export class PublicationsPage implements OnInit {
   }
 
   protected statusLabel = (s: PublicationStatus) => PUBLICATION_STATUS_LABEL[s];
+  protected label = (p: PublicationRow) => publicationLabel(p, this.now());
   protected privacyLabel = (p: PublicationPrivacy) => PRIVACY_LABEL[p];
   protected date = (iso: string) => formatDateTime(iso);
   protected relative = (iso: string) => formatRelative(iso, this.now());

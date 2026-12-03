@@ -30,6 +30,12 @@ import { takeUntilDestroyed } from '@angular/core/rxjs-interop';
                 <span class="badge" [attr.aria-label]="n + ' por rever'">{{ n }}</span>
               }
             </a>
+            <a routerLink="/agenda" routerLinkActive="active">
+              Agenda
+              @if (work.pipeline()?.scheduled; as n) {
+                <span class="badge quiet" [attr.aria-label]="n + ' agendados'">{{ n }}</span>
+              }
+            </a>
             <a routerLink="/publicacoes" routerLinkActive="active">
               Publicações
               @if (work.pipeline()?.failed; as n) {

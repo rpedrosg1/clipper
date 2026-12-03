@@ -7,6 +7,7 @@ import {
   Clip,
   Publication,
   PublicationRow,
+  ScheduleRequest,
   PublicationRequest,
   ClipCue,
   DetectionEval,
@@ -161,6 +162,9 @@ export class Api {
   publications = (clipId: string) => firstValueFrom(this.http.get<Publication[]>(`/api/clips/${clipId}/publications`));
   publish = (clipId: string, body: PublicationRequest) =>
     firstValueFrom(this.http.post<Publication>(`/api/clips/${clipId}/publications`, body));
+  schedule = (body: ScheduleRequest) => firstValueFrom(this.http.post<Publication[]>('/api/publications/schedule', body));
+  reschedule = (id: string, scheduledAt: string | null) =>
+    firstValueFrom(this.http.patch<Publication>(`/api/publications/${id}`, { scheduled_at: scheduledAt }));
   retryPublication = (id: string) => firstValueFrom(this.http.post<Publication>(`/api/publications/${id}/retry`, {}));
   removePublication = (id: string) => firstValueFrom(this.http.delete<void>(`/api/publications/${id}`));
 

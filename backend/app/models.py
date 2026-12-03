@@ -291,6 +291,7 @@ class Publication(Base):
     upload_url: Mapped[str | None] = mapped_column(String(2000))  # resumable session, to continue after a failure
     attempts: Mapped[int] = mapped_column(Integer, default=0)
     next_attempt_at: Mapped[datetime | None] = mapped_column(UTCDateTime)
+    scheduled_at: Mapped[datetime | None] = mapped_column(UTCDateTime, index=True)  # agenda: not sent before this
     external_id: Mapped[str | None] = mapped_column(String(64))
     url: Mapped[str | None] = mapped_column(String(300))
     error: Mapped[str | None] = mapped_column(String(500))

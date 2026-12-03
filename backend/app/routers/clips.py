@@ -102,6 +102,7 @@ class PublicationBrief(BaseModel):
 
     id: uuid.UUID
     platform: str
+    account_id: str
     account_name: str | None
     title: str
     privacy: str

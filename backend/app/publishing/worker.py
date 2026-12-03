@@ -59,8 +59,10 @@ class PublishWorker:
             p = s.scalars(
                 select(Publication)
                 .where(Publication.status == PublicationStatus.QUEUED.value,
-                       or_(Publication.next_attempt_at.is_(None), Publication.next_attempt_at <= now))
-                .order_by(Publication.created_at, Publication.id).limit(1)
+                       or_(Publication.next_attempt_at.is_(None), Publication.next_attempt_at <= now),
+                       or_(Publication.scheduled_at.is_(None), Publication.scheduled_at <= now))
+                .order_by(Publication.scheduled_at.is_(None), Publication.scheduled_at, Publication.created_at,
+                          Publication.id).limit(1)
             ).first()
             if p is None:
                 return None

@@ -58,7 +58,7 @@ body {
 }
 
 /* Figures that line up (counts, times, scores). Only here: in this font, tabular-nums also widens . , : */
-.num, td.num, time, .board-time, .facts b, .pipeline b, .badge, .m-score, .m-when, .timeline-end, .cue-at, .meter-label,
+.num, td.num, .board-time, .facts b, .pipeline b, .badge, .m-score, .m-when, .timeline-end, .cue-at, .meter-label,
 .studio-state, input[type="number"] { font-variant-numeric: tabular-nums; }
 
 h1 { font-size: 2.1rem; line-height: 1.1; font-weight: 700; letter-spacing: -0.03em; margin: 0 0 0.4rem; }
@@ -612,3 +612,30 @@ span.dest.failed { border-color: var(--warn); color: var(--warn); }
 a.pill.muted-pill { text-decoration: none; border-style: dashed; }
 a.pill.muted-pill:hover { color: var(--ink); border-color: var(--muted); }
 tr.filter-note > td { color: var(--muted); background: color-mix(in srgb, var(--accent) 5%, transparent); font-size: 0.9rem; }
+.when-row { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+.when-row .field { flex: 1 1 12rem; }
+
+/* ---- Agenda ---- */
+.agenda-plan { border-top: 2px solid var(--ink); padding-top: 0.4rem; }
+.agenda-plan h2 { margin-top: 0.4rem; }
+.plan-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 1.5rem; align-items: start; }
+@media (max-width: 900px) { .plan-grid { grid-template-columns: 1fr; } }
+.plan-all { display: flex; gap: 0.5rem; align-items: center; font-weight: 600; padding-bottom: 0.4rem; border-bottom: 1px solid var(--line); }
+.plan-list { list-style: none; margin: 0; padding: 0; max-height: 22rem; overflow: auto; }
+.plan-list li { border-bottom: 1px solid var(--line); }
+.plan-list label { display: grid; grid-template-columns: auto 1fr; column-gap: 0.5rem; padding: 0.45rem 0; cursor: pointer; }
+.plan-list label .muted { grid-column: 2; font-size: 0.85rem; }
+.plan-form { display: grid; gap: 0.7rem; }
+.plan-form .format-switch { flex-wrap: wrap; gap: 0.4rem; }
+.plan-form input[type="time"] { width: 6.5rem; }
+.plan-preview { margin: 0; padding: 0.6rem 0.8rem; list-style: none; border: 1px solid var(--line); border-radius: var(--radius);
+  max-height: 12rem; overflow: auto; font-size: 0.9rem; display: grid; gap: 0.2rem; }
+.plan-preview li { display: flex; gap: 0.8rem; }
+.plan-preview time { flex: none; min-width: 8.5rem; color: var(--muted); }
+.agenda-day { font-size: 0.95rem; margin: 1.2rem 0 0.3rem; color: var(--muted); font-weight: 600; }
+.agenda-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
+.agenda-list li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.9rem; padding: 0.55rem 0; border-bottom: 1px solid var(--line); }
+.agenda-time { font-size: 1.25rem; font-weight: 600; min-width: 3.6rem; }
+.agenda-what { display: grid; flex: 1 1 16rem; min-width: 0; }
+.agenda-what .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agenda-list.done .agenda-time { color: var(--muted); font-weight: 500; }

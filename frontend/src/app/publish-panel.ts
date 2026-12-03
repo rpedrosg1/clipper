@@ -2,7 +2,7 @@ import { Component, DestroyRef, computed, effect, inject, input, output, signal 
 import { RouterLink } from '@angular/router';
 import { Api } from './api';
 import { Clip, Publication, PublicationPrivacy, PublicationStatus, YouTubeAccount } from './models';
-import { PRIVACY_LABEL, PUBLICATION_STATUS_LABEL, errorMessage, formatDateTime } from './util';
+import { PRIVACY_LABEL, PUBLICATION_STATUS_LABEL, errorMessage, formatDateTime, publicationLabel, toLocalInput } from './util';
 
 const TITLE_MAX = 100;
 const TAGS_MAX = 500;
@@ -48,10 +48,10 @@ export function suggestTags(c: Clip): string[] {
         @for (p of list(); track p.id) {
           <li>
             <span class="pill" [class.on]="p.status === 'PUBLISHED'" [class.warn]="p.status === 'FAILED'"
-                  [class.busy]="p.status === 'QUEUED' || p.status === 'UPLOADING'">{{ statusLabel(p.status) }}</span>
+                  [class.busy]="p.status === 'QUEUED' || p.status === 'UPLOADING'">{{ label(p) }}</span>
             <b>{{ p.account_name }}</b> <span class="muted">{{ p.platform === 'tiktok' ? 'TikTok' : 'YouTube' }}</span>
             <span class="muted">«{{ p.title }}»</span>
-            <span class="muted">{{ privacyLabel(p.privacy) }}, {{ date(p.published_at ?? p.created_at) }}</span>
+            <span class="muted">{{ privacyLabel(p.privacy) }}, {{ p.status === 'QUEUED' && p.scheduled_at ? 'para ' + date(p.scheduled_at) : date(p.published_at ?? p.created_at) }}</span>
             <span class="spacer"></span>
             @if (p.url) {
               <a [href]="p.url" target="_blank" rel="noopener noreferrer">Abrir no YouTube ↗</a>
@@ -123,13 +123,28 @@ export function suggestTags(c: Clip): string[] {
         </label>
         <p class="muted small">Vai como Short (vertical, até 3 minutos) e marcado como "não é para crianças".</p>
         }
+        <div class="when-row">
+          <label class="field">
+            <span>Quando</span>
+            <select [value]="when()" (change)="setWhen($any($event.target).value)">
+              <option value="now">Agora</option>
+              <option value="later">Agendar…</option>
+            </select>
+          </label>
+          @if (when() === 'later') {
+            <label class="field">
+              <span>Dia e hora</span>
+              <input type="datetime-local" [value]="at()" (input)="at.set($any($event.target).value)" />
+            </label>
+          }
+        </div>
         <div class="publish-actions">
           @if (problem(); as p) {
             <span class="cue-problem" role="alert">{{ p }}</span>
           }
           <span class="spacer"></span>
           <button class="btn primary" type="button" [disabled]="!!problem() || sending()" (click)="send()">
-            {{ sending() ? 'A pôr na fila…' : isTikTok() ? 'Enviar rascunho para o TikTok' : 'Enviar para o YouTube' }}
+            {{ sending() ? 'A pôr na fila…' : when() === 'later' ? 'Agendar envio' : isTikTok() ? 'Enviar rascunho para o TikTok' : 'Enviar para o YouTube' }}
           </button>
         </div>
       </div>
@@ -154,6 +169,8 @@ export class PublishPanel {
   protected tagsText = signal('');
   protected privacy = signal<PublicationPrivacy>('private');
   protected sending = signal(false);
+  protected when = signal<'now' | 'later'>('now');
+  protected at = signal('');
   protected error = signal<string | null>(null);
   protected descriptionTouched = false;
   private loadedFor = '';
@@ -182,6 +199,7 @@ export class PublishPanel {
       if (this.descriptionBytes() > DESCRIPTION_MAX_BYTES) return 'A descrição é demasiado longa';
       if (this.tagsLength() > TAGS_MAX) return 'Etiquetas a mais';
     }
+    if (this.when() === 'later' && !(this.at() && new Date(this.at()).getTime() > Date.now())) return 'Escolhe um dia e uma hora no futuro';
     const taken = this.list().some((p) => p.platform === a.platform && p.account_id === a.channel_id && p.status !== 'FAILED');
     return taken ? 'Já foi enviado (ou está na fila) para esta conta' : null;
   });
@@ -242,16 +260,20 @@ export class PublishPanel {
   async send(): Promise<void> {
     const a = this.account();
     if (!a || this.problem()) return;
+    const scheduledAt = this.when() === 'later' ? new Date(this.at()).toISOString() : null;
+    const whenText = scheduledAt ? ` a ${formatDateTime(scheduledAt)}` : '';
     const question = a.platform === 'tiktok'
-      ? `Enviar este clip como rascunho para a caixa de entrada do TikTok "${a.title}"?`
-      : `Enviar este clip para "${a.title}" como ${PRIVACY_LABEL[this.privacy()].toLowerCase()}?`;
+      ? `Enviar este clip como rascunho para a caixa de entrada do TikTok "${a.title}"${whenText}?`
+      : `Enviar este clip para "${a.title}" como ${PRIVACY_LABEL[this.privacy()].toLowerCase()}${whenText}?`;
     if (!confirm(question)) return;
     this.sending.set(true);
     try {
       const p = await this.api.publish(this.clip().id, a.platform === 'tiktok'
-        ? { platform: 'tiktok', account_id: a.channel_id, title: this.title().trim(), description: '', tags: [] }
+        ? { platform: 'tiktok', account_id: a.channel_id, title: this.title().trim(), description: '', tags: [],
+            scheduled_at: scheduledAt }
         : { platform: 'youtube', account_id: a.channel_id, title: this.title().trim(), description: this.description(),
-            tags: this.tags(), privacy: this.privacy() });
+            tags: this.tags(), privacy: this.privacy(), scheduled_at: scheduledAt });
+      this.when.set('now');
       this.list.update((l) => [...l, p]);
       this.error.set(null);
       this.changed.emit();
@@ -284,6 +306,17 @@ export class PublishPanel {
       this.error.set(errorMessage(e));
     }
   }
+
+  protected setWhen(value: 'now' | 'later'): void {
+    this.when.set(value);
+    if (value === 'later' && !this.at()) {
+      const next = new Date(Date.now() + 60 * 60 * 1000);
+      next.setMinutes(0, 0, 0);
+      this.at.set(toLocalInput(next));
+    }
+  }
+
+  protected label = (p: Publication) => publicationLabel(p);
 
   /** Enter in a field must not submit the editor's form (which saves the clip texts). */
   protected keepEnter(event: Event): void {

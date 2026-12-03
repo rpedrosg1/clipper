@@ -169,14 +169,25 @@ async def main():
                   await p.js("getComputedStyle(document.body).fontVariantNumeric === 'normal'"))
             check("visão geral: caminho do momento ao YouTube com 4 passos e ligações",
                   await p.js("document.querySelectorAll('.pipeline li a[href]').length === 4"))
-            check("menu: Publicações, Canais e contas, Deteção, Histórico de diretos",
-                  await p.js("['Publicações', 'Canais e contas', 'Deteção', 'Histórico de diretos'].every(t => "
+            check("menu: Agenda, Publicações, Canais e contas, Deteção, Histórico de diretos",
+                  await p.js("['Agenda', 'Publicações', 'Canais e contas', 'Deteção', 'Histórico de diretos'].every(t => "
                              "[...document.querySelectorAll('nav a')].some(a => a.innerText.trim().startsWith(t)))"))
             # Publicações: only looked at (nothing is sent or retried)
             await p.goto(BASE + "/publicacoes")
             check("Publicações: tabela com canal, visibilidade e onde ver",
                   await p.js("['Canal', 'Visibilidade', 'Onde ver'].every(t => document.querySelector('main thead').innerText.includes(t))"))
             await p.shot("1b-publicacoes.png")
+            # Agenda: only looked at and ticked in the draft; "Agendar" is never pressed
+            await p.goto(BASE + "/agenda")
+            check("Agenda: secções 'Agendar vários' e 'Marcados'",
+                  await p.js("['Agendar vários', 'Marcados'].every(t => [...document.querySelectorAll('main h2')].some(h => h.innerText.trim() === t))"))
+            boxes = await p.js("document.querySelectorAll('.plan-list input[type=checkbox]').length")
+            if boxes:
+                await p.js("document.querySelector('.plan-all input').click()")
+                await asyncio.sleep(0.4)
+                check(f"Agenda: escolher {boxes} clips mostra {boxes} horas propostas (sem agendar)",
+                      await p.js("document.querySelectorAll('.plan-preview li').length") == boxes)
+            await p.shot("1c-agenda.png")
             await p.goto(BASE + "/")
             check("atividade sem nomes técnicos (recording./moment.)",
                   not await p.js("/\\b(recording|moment|integration)\\.[a-z_.]+/.test(document.querySelector('main').innerText)"))
