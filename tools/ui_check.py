@@ -355,7 +355,7 @@ async def main():
             await p.goto(BASE + "/momentos?avaliacao=good")
             if await p.js("document.querySelectorAll('main tbody .m-rate').length") > 0:
                 check("Momentos bons: cada um tem o botão ou o estado do clip",
-                      await p.js("[...document.querySelectorAll('main tbody tr')].every(r => !r.querySelector('button[aria-pressed=true]') || r.querySelector('.m-clip') || r.innerText.includes('—'))"))
+                      await p.js("[...document.querySelectorAll('main tbody tr')].every(r => !r.querySelector('button[aria-pressed=true]') || r.querySelector('.m-clip') || r.innerText.includes('—') || r.innerText.includes('Sem vídeo'))"))
             gen = "[...document.querySelectorAll('main tbody button')].find(b => b.innerText.includes('Gerar clip'))"
             if await p.js(f"!!{gen}"):  # opens the format window only: nothing is requested
                 await p.js(f"{gen}.click()")

@@ -124,6 +124,14 @@ Verificado: testes (cálculo, janela, mudança de hora, worker não envia antes,
 clips agendados para daqui a 30 dias para o ClipRush Global (22:40 e, fora da janela, 12:00 do dia seguinte), nada
 enviado, e cancelados. Por fazer, se fizer falta: lembrete no Discord para o TikTok manual.
 
+## Redesenho visual (2026-12-03, por validar)
+
+Pedido do utilizador: estilo e design fracos. Direção: mesa de realização para Shorts. Cinzento de estúdio, folhas brancas,
+consola índigo, vermelho só para "em direto", **amarelo de legenda** (#ffd60a) como único destaque (menu ativo, separadores,
+timeline). Uma só letra, Archivo variável: títulos largos, números e tempos estreitos. Tokens no topo de `styles.css`
+(com modo escuro próprio). Revisto por dois agentes (claro; escuro e telemóvel). Clips viram cartões no telemóvel, e sem
+emoji como ícones. Um clip já enviado deixa de mostrar Aprovar/Rejeitar.
+
 ## Contas e variáveis de ambiente
 
 O utilizador cria as quatro contas. Bastam **uma app Google e uma app TikTok**: cada conta é autorizada depois,

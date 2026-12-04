@@ -57,13 +57,13 @@ function savedSort(): MomentSort {
         <div class="queue-actions">
           @if (s.unrated > 0) {
             <button class="btn primary queue-go" type="button" (click)="openNextUnrated()" [disabled]="!nextUnrated(null)">
-              ▶ Avaliar os que faltam <span class="queue-count">{{ s.unrated }}</span>
+              Avaliar os que faltam <span class="queue-count">{{ s.unrated }}</span>
             </button>
           } @else {
             <span class="queue-done">Está tudo avaliado.</span>
           }
           @if (s.good_to_clip && !toClip()) {
-            <button class="btn" type="button" (click)="showToClip()">🎬 Gerar clips dos bons ({{ s.good_to_clip }})</button>
+            <button class="btn" type="button" (click)="showToClip()">Gerar clips dos bons ({{ s.good_to_clip }})</button>
           }
         </div>
         <ul class="facts queue-facts">
@@ -123,9 +123,15 @@ function savedSort(): MomentSort {
       </p>
     }
 
-    <p class="muted shortcuts-hint">
-      ⌨️ No vídeo: <kbd>B</kbd> bom · <kbd>M</kbd> mau · <kbd>P</kbd> ir para o pico · <kbd>←</kbd> anterior · <kbd>→</kbd> seguinte por avaliar · <kbd>Esc</kbd> fechar
-    </p>
+    <details class="shortcuts-hint muted">
+      <summary>Atalhos de teclado no vídeo</summary>
+      <dl class="kv">
+        <dt><kbd>B</kbd> / <kbd>M</kbd></dt><dd>bom / mau</dd>
+        <dt><kbd>P</kbd></dt><dd>ir para o pico</dd>
+        <dt><kbd>←</kbd> / <kbd>→</kbd></dt><dd>anterior / seguinte por avaliar</dd>
+        <dt><kbd>Esc</kbd></dt><dd>fechar</dd>
+      </dl>
+    </details>
 
     <div class="scroll">
       <table class="moments-table">
@@ -161,27 +167,22 @@ function savedSort(): MomentSort {
             <tr [class.fresh]="isNew(m)">
               <td>
                 <span class="name">{{ m.username }}</span>
-                @if (isNew(m)) {
-                  <span class="pill new">Novo</span>
-                }
-                <div class="muted">{{ platform(m.platform) }}</div>
+                <div class="muted">{{ platform(m.platform) }}
+                  @if (isNew(m)) { <span class="pill new">Novo</span> }
+                </div>
               </td>
               <td class="m-when" [attr.title]="date(m.event_at)">{{ relative(m.event_at) }}</td>
               <td>
                 {{ typeLabel(m.event_type) }}
                 @if (m.category_name) {
-                  <div class="m-topic">🎮&nbsp;{{ m.category_name }}
-                    @if (m.topic_followed) { <span class="pill on">tema seguido</span> }
-                  </div>
+                  <div class="m-topic muted">{{ m.category_name }}@if (m.topic_followed) {<span title="Jogo de um tema que segues">, tema seguido</span>}</div>
                 } @else if (m.discovered_via) {
                   <div class="m-topic muted">Streamer via tema {{ m.discovered_via }}</div>
                 }
                 @if (m.status !== 'DETECTED') {
                   <div><span class="pill">{{ statusLabel(m.status) }}</span></div>
                 }
-                @if (m.error?.startsWith('Vídeo apagado')) {
-                  <span class="pill" [attr.title]="m.error">Sem vídeo</span>
-                } @else if (m.error) {
+                @if (m.error && !m.error.startsWith('Vídeo apagado')) {
                   <div class="muted m-error" [attr.title]="m.error">{{ m.error }}</div>
                 }
               </td>
@@ -202,15 +203,15 @@ function savedSort(): MomentSort {
               </td>
               <td class="m-video">
                 @if (m.has_footage) {
-                  <button class="btn small" type="button" (click)="open(m)">▶ Ver</button>
+                  <button class="btn small" type="button" (click)="open(m)">Ver</button>
                 } @else {
-                  <span class="muted">—</span>
+                  <span class="muted nowrap" [attr.title]="m.error">Sem vídeo</span>
                 }
               </td>
               <td class="m-rate" style="white-space:nowrap">
                 <button class="btn small" type="button" [class.primary]="m.rating === 'good'" [attr.aria-pressed]="m.rating === 'good'"
                         title="Bom momento" (click)="rate(m, 'good')">👍</button>
-                <button class="btn small" type="button" [class.danger]="m.rating === 'bad'" [attr.aria-pressed]="m.rating === 'bad'"
+                <button class="btn small" type="button" [class.primary]="m.rating === 'bad'" [attr.aria-pressed]="m.rating === 'bad'"
                         title="Mau momento" (click)="rate(m, 'bad')">👎</button>
                 @if (m.rating === 'bad' && reasons().length) {
                   <select class="reason-select" aria-label="Porque foi mau (opcional)" [value]="m.rating_reason ?? ''"
@@ -222,10 +223,10 @@ function savedSort(): MomentSort {
                 @if (m.rating === 'good' && m.has_footage || m.clip_id) {
                   <div class="m-clip">
                     @if (m.clip_id && m.clip_status !== 'FAILED') {
-                      <a class="btn small" routerLink="/clips" [queryParams]="{ clip: m.clip_id }">🎬 {{ clipLabel(m) }}</a>
+                      <a class="btn small" routerLink="/clips" [queryParams]="{ clip: m.clip_id }">{{ clipLabel(m) }}</a>
                     } @else {
                       <button class="btn small" type="button" [disabled]="requesting().has(m.id)" (click)="generateClip(m)">
-                        🎬 {{ m.clip_id ? 'Tentar de novo' : 'Gerar clip' }}
+                        {{ m.clip_id ? 'Tentar de novo' : 'Gerar clip' }}
                       </button>
                     }
                   </div>
@@ -278,15 +279,15 @@ function savedSort(): MomentSort {
         <div class="player-actions">
           <button class="btn" type="button" [class.primary]="m.rating === 'good'" [attr.aria-pressed]="m.rating === 'good'"
                   (click)="rate(m, 'good', true)">👍 Bom <kbd>B</kbd></button>
-          <button class="btn" type="button" [class.danger]="m.rating === 'bad'" [attr.aria-pressed]="m.rating === 'bad'"
+          <button class="btn" type="button" [class.primary]="m.rating === 'bad'" [attr.aria-pressed]="m.rating === 'bad'"
                   (click)="rate(m, 'bad', true)">👎 Mau <kbd>M</kbd></button>
           <button class="btn small" type="button" (click)="seekPeak(video, m)" title="O pico está a {{ peakOffset(m) }} s do início">
-            ⏩ Ir para o pico <kbd>P</kbd>
+            Ir para o pico <kbd>P</kbd>
           </button>
           @if (m.rating === 'good' && !m.clip_id) {
-            <button class="btn small" type="button" [disabled]="requesting().has(m.id)" (click)="generateClip(m)">🎬 Gerar clip</button>
+            <button class="btn small" type="button" [disabled]="requesting().has(m.id)" (click)="generateClip(m)">Gerar clip</button>
           } @else if (m.clip_id) {
-            <a class="btn small" routerLink="/clips" [queryParams]="{ clip: m.clip_id }">🎬 {{ clipLabel(m) }}</a>
+            <a class="btn small" routerLink="/clips" [queryParams]="{ clip: m.clip_id }">{{ clipLabel(m) }}</a>
           }
           <span class="spacer"></span>
           <a class="btn small" [href]="'/api/moments/' + m.id + '/footage'" download>Descarregar</a>

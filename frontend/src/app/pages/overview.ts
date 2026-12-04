@@ -68,17 +68,20 @@ const FIELD_LABEL: Record<string, string> = {
     }
 
     @if (data()?.recent_publications?.length) {
-      <h2>Últimos envios</h2>
+      <div class="section-head">
+        <h2>Últimos envios</h2>
+        <a routerLink="/publicacoes">Ver todas as publicações</a>
+      </div>
       <ul class="feed">
         @for (r of data()!.recent_publications; track r.id) {
           <li>
             <time [attr.datetime]="r.at">{{ relative(r.at) }}</time>
             <span>
-              <a routerLink="/clips" [queryParams]="{ clip: r.clip_id }">{{ r.title }}</a>{{ " " }}
+              <a class="feed-title" routerLink="/clips" [queryParams]="{ clip: r.clip_id }">{{ r.title }}</a>{{ " " }}
               <span class="muted">({{ r.username }})</span> para <b>{{ r.account_name }}</b>,
               {{ privacy(r.privacy).toLowerCase() }}:
               @if (r.url) {
-                <a [href]="r.url" target="_blank" rel="noopener noreferrer">abrir no YouTube ↗</a>
+                <a [href]="r.url" target="_blank" rel="noopener noreferrer">abrir no YouTube</a>
               } @else if (r.privacy === 'draft' && r.status === 'PUBLISHED') {
                 <span>enviado ao TikTok (confirma na app)</span>
               } @else {
@@ -88,7 +91,6 @@ const FIELD_LABEL: Record<string, string> = {
           </li>
         }
       </ul>
-      <p><a routerLink="/publicacoes">Ver todas as publicações ›</a></p>
     }
 
     <h2>Em direto</h2>
@@ -96,15 +98,18 @@ const FIELD_LABEL: Record<string, string> = {
       @for (s of data()?.live_now ?? []; track s.streamer_id) {
         <div class="board-row">
           <span class="tally on" aria-hidden="true"></span>
-          <a class="board-name" [href]="s.stream_url" target="_blank" rel="noopener noreferrer">{{ s.username }}</a>
+          <span class="board-who">
+            <a class="board-name" [href]="s.stream_url" target="_blank" rel="noopener noreferrer">{{ s.username }}</a>
+            <span class="muted">{{ platform(s.platform) }}</span>
+          </span>
           <span class="board-time" [attr.aria-label]="'Em direto há ' + elapsed(s.started_at)">{{ elapsed(s.started_at) }}</span>
-          <span class="board-title">
+          <span class="board-title">{{ s.title }}</span>
+          <span class="board-rec">
             @if (s.not_recording) {
-              <a class="pill muted-pill" routerLink="/streamers" [attr.title]="'Este direto não está a ser gravado: ' + s.not_recording">não grava: {{ s.not_recording }}</a>
+              <a class="rec-state warn" routerLink="/streamers" [attr.title]="'Este direto não está a ser gravado: ' + s.not_recording">não grava: {{ s.not_recording }}</a>
             } @else if (s.recording_status) {
-              <span class="pill" [class.live]="s.recording_status === 'RECORDING'">{{ recLabel[s.recording_status] }}</span>
+              <span class="rec-state" [class.on]="s.recording_status === 'RECORDING'">{{ recLabel[s.recording_status] }}</span>
             }
-            {{ platform(s.platform) }}{{ s.title ? ' · ' + s.title : '' }}
           </span>
         </div>
       } @empty {
@@ -131,7 +136,10 @@ const FIELD_LABEL: Record<string, string> = {
       </ul>
     }
 
-    <h2>Por avaliar</h2>
+    <div class="section-head">
+      <h2>Por avaliar</h2>
+      <a routerLink="/momentos">Avaliar os momentos</a>
+    </div>
     <ul class="feed">
       @for (m of moments(); track m.id) {
         <li>
@@ -145,7 +153,6 @@ const FIELD_LABEL: Record<string, string> = {
         <li class="muted">Nada por avaliar. Os momentos aparecem quando um direto gravado tem um pico de chat, reações ou som.</li>
       }
     </ul>
-    <p><a routerLink="/momentos">Avaliar os momentos ›</a></p>
 
     <h2>Atividade recente</h2>
     <ul class="feed">

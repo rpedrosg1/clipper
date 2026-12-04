@@ -108,10 +108,10 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
                 }
                 <div class="muted">{{ c.username }}, {{ platform(c.platform) }}</div>
               </td>
-              <td [attr.title]="date(c.start_at)">
-                {{ relative(c.start_at) }}
+              <td class="clip-when" [attr.title]="date(c.start_at)">
+                <span class="nowrap">{{ relative(c.start_at) }}</span>
                 @if (c.category_name) {
-                  <div class="m-topic">🎮&nbsp;{{ c.category_name }}</div>
+                  <div class="clip-game muted" [attr.title]="c.category_name">{{ c.category_name }}</div>
                 }
               </td>
               <td class="num"><b>{{ pct(c.engagement) }}</b></td>
@@ -121,7 +121,7 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
                 @if (c.error) {
                   <div class="muted">{{ c.error }}</div>
                 }
-                <div class="muted" [attr.title]="c.subtitle_error">{{ formatName(c.template) }}, {{ subtitleLabel(c).toLowerCase() }}</div>
+                <div class="clip-format muted" [attr.title]="c.subtitle_error">{{ formatName(c.template) }}, {{ subtitleLabel(c).toLowerCase() }}</div>
               </td>
               <td>
                 <div class="dests">
@@ -129,7 +129,7 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
                     @if (p.url) {
                       <a class="dest" [href]="p.url" target="_blank" rel="noopener noreferrer"
                          [attr.title]="'Abrir no YouTube: ' + p.account_name + ', ' + privacyLabel(p.privacy).toLowerCase()">
-                        {{ channel(p.account_name, p.platform) }} <span class="muted">{{ privacyLabel(p.privacy) }}</span> ↗</a>
+                        {{ channel(p.account_name, p.platform) }} <span class="muted">{{ privacyLabel(p.privacy) }}</span></a>
                     } @else {
                       <span class="dest" [class.failed]="p.status === 'FAILED'">
                         {{ channel(p.account_name, p.platform) }} <span class="muted">{{ pubLabel(p.status) }}</span></span>
@@ -145,7 +145,7 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
               </td>
               <td style="white-space:nowrap">
                 @if (c.has_video) {
-                  <button class="btn small" type="button" (click)="open(c)">▶ Ver</button>
+                  <button class="btn small" type="button" (click)="open(c)">Ver</button>
                   <div class="muted">{{ length(c) }} · {{ size(c) }}</div>
                 } @else if (c.status === 'FAILED') {
                   <button class="btn small" type="button" (click)="retry(c)">Tentar de novo</button>
@@ -153,18 +153,23 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
                   <span class="muted">—</span>
                 }
               </td>
-              <td style="white-space:nowrap">
+              <td class="row-actions">
+                @if (sent(c)) {
+                  <span class="muted">Já enviado</span>
+                } @else {
                 <button class="btn small" type="button" [class.ok]="c.status === 'APPROVED'"
                         [attr.aria-pressed]="c.status === 'APPROVED'" [disabled]="!reviewable(c)"
                         (click)="review(c, 'APPROVED')">{{ c.status === 'APPROVED' ? '✓ Aprovado' : 'Aprovar' }}</button>
                 <button class="btn small" type="button" [class.danger]="c.status === 'REJECTED'"
                         [attr.aria-pressed]="c.status === 'REJECTED'" [disabled]="!reviewable(c)"
                         (click)="review(c, 'REJECTED')">Rejeitar</button>
-                <button class="btn small" type="button" title="Gerar este clip outra vez (por exemplo, para ter legendas)"
-                        aria-label="Gerar outra vez" [disabled]="!reviewable(c)" (click)="again(c)">🔄</button>
-                <button class="btn small" type="button" aria-label="Apagar clip"
-                        [attr.title]="sent(c) ? 'Este clip está no YouTube: não se apaga aqui' : 'Apagar este clip'"
-                        [disabled]="c.status === 'PROCESSING' || sent(c)" (click)="remove(c)">🗑</button>
+                <button class="btn small icon" type="button" title="Gerar este clip outra vez (por exemplo, para ter legendas)"
+                        aria-label="Gerar outra vez" [disabled]="!reviewable(c)" (click)="again(c)">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M13.5 8a5.5 5.5 0 1 1-1.6-3.9M13.5 2.5v3h-3"/></svg></button>
+                <button class="btn small icon quiet" type="button" aria-label="Apagar clip" title="Apagar este clip"
+                        [disabled]="c.status === 'PROCESSING'" (click)="remove(c)">
+                  <svg viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 4h11M6 4V2.5h4V4M4 4l.7 9.5h6.6L12 4M6.8 6.5v4.5M9.2 6.5v4.5"/></svg></button>
+                }
               </td>
             </tr>
           } @empty {
@@ -192,22 +197,24 @@ const SAFETY_REFRESH_MS = 15_000; // in case a real-time event was missed
           <div class="studio-who">
             <h2 id="clip-title">{{ c.username }}</h2>
             <span class="muted">{{ date(c.start_at) }}{{ c.category_name ? ', ' + c.category_name : '' }}</span>
-            <a [href]="c.stream_url" target="_blank" rel="noopener noreferrer">Ver canal</a>
+            <a class="studio-link" [href]="c.stream_url" target="_blank" rel="noopener noreferrer">Ver canal</a>
           </div>
           <span class="pill" [class.on]="c.status === 'APPROVED' || c.status === 'PUBLISHED'" [class.warn]="c.status === 'FAILED'"
                 [class.busy]="c.status === 'PROCESSING'">{{ statusLabel(c.status) }}</span>
           @for (p of c.publications; track p.id) {
             @if (p.url) {
-              <a class="dest" [href]="p.url" target="_blank" rel="noopener noreferrer">{{ channel(p.account_name, p.platform) }} ↗</a>
+              <a class="dest" [href]="p.url" target="_blank" rel="noopener noreferrer">{{ channel(p.account_name, p.platform) }}</a>
             }
           }
           <span class="spacer"></span>
-          <a class="btn small" [href]="videoUrl(c)" download>Descarregar</a>
+          <a class="btn small quiet" [href]="videoUrl(c)" download>Descarregar</a>
+          @if (!sent(c)) {
           <button class="btn small" type="button" [class.danger]="c.status === 'REJECTED'" [disabled]="!reviewable(c)"
                   [attr.aria-pressed]="c.status === 'REJECTED'" (click)="review(c, 'REJECTED')">Rejeitar <kbd>R</kbd></button>
           <button class="btn small" type="button" [class.ok]="c.status === 'APPROVED'" [disabled]="!reviewable(c)"
                   [attr.aria-pressed]="c.status === 'APPROVED'" (click)="review(c, 'APPROVED')">{{ c.status === 'APPROVED' ? '✓ Aprovado' : 'Aprovar' }} <kbd>A</kbd></button>
-          <button class="btn small" type="button" (click)="close()">Fechar</button>
+          }
+          <button class="btn small studio-close" type="button" (click)="close()">Fechar <kbd>Esc</kbd></button>
         </header>
 
         <form class="clip-texts studio" (submit)="saveTexts(c, $event)">

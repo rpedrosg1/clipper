@@ -13,7 +13,8 @@ import { PLATFORM_LABEL, errorMessage } from '../util';
       <div class="banner" role="alert">{{ error() }}</div>
     }
 
-    <h2 style="margin-top:0">Publicar no YouTube</h2>
+    <section class="sheet">
+    <h2>Publicar no YouTube</h2>
     <p class="muted">
       Liga cada canal onde queres publicar. Na página da Google escolhe o canal certo (ClipRush Global ou ClipRush Portugal);
       repete para o outro. Nada é publicado sem aprovares o clip e carregares em enviar. Os tokens ficam cifrados.
@@ -54,6 +55,8 @@ import { PLATFORM_LABEL, errorMessage } from '../util';
       }
     }
 
+    </section>
+    <section class="sheet">
     <h2>Publicar no TikTok</h2>
     <p class="muted">
       Liga cada conta do TikTok (PT e Global). Os clips chegam como rascunho à caixa de entrada da app do TikTok; o texto,
@@ -95,6 +98,8 @@ import { PLATFORM_LABEL, errorMessage } from '../util';
       }
     }
 
+    </section>
+    <section class="sheet">
     <h2>Discord</h2>
     @if (data(); as d) {
       @if (d.discord.configured) {
@@ -125,6 +130,8 @@ import { PLATFORM_LABEL, errorMessage } from '../util';
         </div>
       }
     }
+    </section>
+    <section class="sheet">
     <h2>Chat da Twitch</h2>
     <p class="muted">
       Para detetar momentos pelo chat, a Twitch exige autorização de uma conta tua (só leitura do chat, permissão
@@ -150,6 +157,7 @@ import { PLATFORM_LABEL, errorMessage } from '../util';
       }
     }
 
+    </section>
     <h2>Plataformas</h2>
     <div class="scroll">
       <table>

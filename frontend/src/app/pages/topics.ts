@@ -72,7 +72,7 @@ const DEBOUNCE_MS = 250; // wait for a pause in typing: Twitch rate-limits reque
           @for (l of languages; track l.label) { <option [value]="l.code ?? ''">{{ l.label }}</option> }
         </select>
       </label>
-      <label class="topic-auto"><input type="checkbox" #auto (change)="autoAdd.set(auto.checked)" /> Monitorizar o top automaticamente</label>
+      <label class="topic-auto"><input class="switch" type="checkbox" #auto (change)="autoAdd.set(auto.checked)" /> Monitorizar o top automaticamente</label>
     </div>
 
     @if (popular().length) {
@@ -108,7 +108,7 @@ const DEBOUNCE_MS = 250; // wait for a pause in typing: Twitch rate-limits reque
             @if (t.error) { <div class="rec-state warn">Falhou a última verificação: {{ t.error }}</div> }
           </div>
           <div class="actions">
-            <label class="subline"><input type="checkbox" [checked]="t.auto_add" (change)="update(t, { auto_add: $any($event.target).checked })" /> Automático</label>
+            <label class="subline format-switch"><input class="switch" type="checkbox" [checked]="t.auto_add" (change)="update(t, { auto_add: $any($event.target).checked })" /> Automático</label>
             <select [value]="t.top_n" aria-label="Quantos streamers" (change)="update(t, { top_n: +$any($event.target).value })">
               @for (k of [1, 3, 5, 10]; track k) { <option [value]="k" [selected]="k === t.top_n">Top {{ k }}</option> }
             </select>
